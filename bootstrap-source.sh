@@ -59,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.14.0'
+        versionCode 15
+        versionName '0.15.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -81,6 +81,7 @@ cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <activity android:name=".PhotoStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
     <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
     <service android:name=".BubbleService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled draggable floating assistant launcher"/>
@@ -538,7 +539,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.14");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.15");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -580,6 +581,12 @@ public final class BubbleService extends Service {
         resizeHandle.setContentDescription("Drag the bottom right handle to resize the chat; tap to reset size.");
         resizeHandle.setClickable(true);resizeHandle.setOnClickListener(v->resetPanel());
         resizeHandle.setOnTouchListener(geometryGesture(true));
+        Button photos=new Button(this);photos.setText("Photos");photos.setTextSize(13);photos.setAllCaps(false);
+        photos.setTextColor(0xffe8e9e7);photos.setBackground(background(0xff394a45,9));photos.setPadding(0,0,0,0);
+        photos.setContentDescription("Open free photo studio");
+        photos.setOnClickListener(v->{hideChat();try{startActivity(new Intent(this,PhotoStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(Exception e){Toast.makeText(this,"Open MyAI and tap Photo studio.",Toast.LENGTH_SHORT).show();}});
+        footer.addView(photos,new LinearLayout.LayoutParams(dp(74),dp(30)));
+        View spacer=new View(this);footer.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
         footer.addView(resizeHandle,new LinearLayout.LayoutParams(dp(100),dp(30)));
         layout.addView(footer,new LinearLayout.LayoutParams(-1,dp(32)));
         chat.loadUrl(MainActivity.URL);
@@ -912,6 +919,7 @@ public final class MainActivity extends Activity {
         start=button("2. Start floating bubble",true,this::startBubble);stack.addView(start);
         stack.addView(button("Stop bubble",false,()->{stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
         stack.addView(button("Open full MyAI in browser",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
+        stack.addView(button("Photo studio",true,()->startActivity(new Intent(this,PhotoStudioActivity.class))));
         stack.addView(text("App updates",20,0xffe8e9e7));
         updateStatus=text("Checking for updates…",14,0xffbfc5c3);stack.addView(updateStatus);
         stack.addView(button("Check for updates",false,this::checkUpdates));
@@ -963,6 +971,167 @@ public final class MainActivity extends Activity {
         setContentView(scroll);updateStatus();checkUpdates();
     }
     @Override protected void onResume(){super.onResume();updateStatus();}
+}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/PhotoStudioActivity.java)"
+cat > app/src/main/java/com/everth/aibubble/PhotoStudioActivity.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import org.json.*;
+
+/** Local photo editing; only explicit Ask Gemini sends a reduced image to Google. */
+public final class PhotoStudioActivity extends Activity {
+    private static final int PICK=91, SAVE=92;
+    private static final int BG=0xff202224, CARD=0xff303436, TEXT=0xffe8e9e7, MUTED=0xffbfc5c3, ACCENT=0xffb7d5c6;
+    private Bitmap original, working, preview;
+    private ImageView image;
+    private SeekBar brightness,contrast,saturation;
+    private TextView info, result;
+    private EditText question;
+    private Button ask;
+    private LinearLayout tools;
+    private int degrees=0;
+    private boolean square=false;
+    private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(12));return d;}
+    private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));return t;}
+    private Button button(String label, boolean primary,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(primary?BG:TEXT);b.setBackground(bg(primary?ACCENT:CARD));b.setPadding(dp(8),0,dp(8),0);b.setOnClickListener(v->action.run());return b;
+    }
+    private void addButton(LinearLayout row,String label,boolean primary,Runnable action){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));row.addView(button(label,primary,action),p);
+    }
+    private LinearLayout row(LinearLayout parent){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);parent.addView(l,new LinearLayout.LayoutParams(-1,-2));return l;}
+    private SeekBar slider(String label,int max,int initial){
+        TextView name=text(label,14,MUTED);tools.addView(name);SeekBar s=new SeekBar(this);s.setMax(max);s.setProgress(initial);
+        s.setContentDescription(label);s.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));s.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));tools.addView(s);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int v,boolean user){if(user)refreshPreview();}
+            public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
+        });return s;
+    }
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+        if(android.os.Build.VERSION.SDK_INT>=35)scroll.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(12),dp(16),dp(24));scroll.addView(root);
+        TextView title=text("Photo studio",24,TEXT);title.setTypeface(null,Typeface.BOLD);root.addView(title);
+        root.addView(text("Open a photo and edit it privately on your phone. Save a new copy when ready.",14,MUTED));
+        LinearLayout top=row(root);addButton(top,"Choose photo",true,this::pick);addButton(top,"Close",false,this::finish);
+        image=new ImageView(this);image.setBackground(bg(CARD));image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("Selected photo preview");root.addView(image,new LinearLayout.LayoutParams(-1,dp(260)));
+        info=text("No photo selected",13,MUTED);root.addView(info);
+        tools=new LinearLayout(this);tools.setOrientation(LinearLayout.VERTICAL);tools.setVisibility(View.GONE);root.addView(tools);
+        LinearLayout transforms=row(tools);addButton(transforms,"Rotate left",false,()->{degrees=(degrees+270)%360;refreshPreview();});addButton(transforms,"Rotate right",false,()->{degrees=(degrees+90)%360;refreshPreview();});
+        LinearLayout crop=row(tools);addButton(crop,"Square crop",false,()->{square=!square;refreshPreview();});addButton(crop,"Reset",false,this::reset);
+        brightness=slider("Brightness",200,100);contrast=slider("Contrast",200,100);saturation=slider("Color intensity",200,100);
+        LinearLayout filters=row(tools);addButton(filters,"B&W",false,()->{saturation.setProgress(0);refreshPreview();});addButton(filters,"Enhance",false,()->{brightness.setProgress(108);contrast.setProgress(115);saturation.setProgress(112);refreshPreview();});
+        LinearLayout save=row(tools);addButton(save,"Save edited copy",true,this::save);
+        tools.addView(text("Ask Gemini about this photo",18,TEXT));
+        tools.addView(text("Optional online analysis uses your existing Gemini key and available Google free quota. Photos are sent to Google only when you confirm; local editing stays on your phone.",13,MUTED));
+        question=new EditText(this);question.setTextColor(TEXT);question.setHintTextColor(MUTED);question.setHint("Describe this image or suggest edits…");question.setMinLines(2);tools.addView(question);
+        LinearLayout online=row(tools);ask=button("Ask Gemini",false,this::confirmAsk);online.addView(ask,new LinearLayout.LayoutParams(-1,dp(46)));
+        result=text("",15,TEXT);result.setTextIsSelectable(true);tools.addView(result);
+        setContentView(scroll);
+    }
+    private void pick(){try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}catch(Exception e){info.setText("No photo picker is available.");}}
+    private void save(){if(original==null)return;try{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/jpeg").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"MyAI_edited_"+System.currentTimeMillis()+".jpg");startActivityForResult(i,SAVE);}catch(Exception e){info.setText("No file picker is available.");}}
+    @Override protected void onActivityResult(int code,int status,Intent data){
+        super.onActivityResult(code,status,data);if(status!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        if(code==PICK){
+            try{
+                Bitmap selected;
+                if(android.os.Build.VERSION.SDK_INT>=28){
+                    selected=ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,meta,src)->{
+                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                        int w=meta.getSize().getWidth(),h=meta.getSize().getHeight();
+                        float scale=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+                    });
+                }else{
+                    BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+                    try(InputStream stream=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,o);}
+                    if(o.outWidth<1||o.outHeight<1)throw new IOException("invalid photo");o.inSampleSize=1;
+                    while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>2048)o.inSampleSize*=2;o.inJustDecodeBounds=false;
+                    try(InputStream stream=getContentResolver().openInputStream(uri)){selected=BitmapFactory.decodeStream(stream,null,o);}
+                }
+                if(selected==null)throw new IOException("unsupported photo");original=selected;result.setText("");tools.setVisibility(View.VISIBLE);reset();
+            }catch(Exception|OutOfMemoryError e){info.setText("Could not open this image. Try a smaller JPEG or PNG.");}
+        }else if(code==SAVE&&original!=null){
+            try{Bitmap edited=render(2048);try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null||!edited.compress(Bitmap.CompressFormat.JPEG,93,out))throw new IOException("save failed");}if(edited!=original)edited.recycle();info.setText("Edited photo saved. Original unchanged.");}catch(Exception|OutOfMemoryError e){info.setText("Could not save photo. Please try again.");}
+        }
+    }
+    private void reset(){degrees=0;square=false;brightness.setProgress(100);contrast.setProgress(100);saturation.setProgress(100);refreshPreview();}
+    private Bitmap render(int limit){
+        Bitmap source=original;
+        int w=source.getWidth(),h=source.getHeight();if(square){int side=Math.min(w,h);source=Bitmap.createBitmap(source,(w-side)/2,(h-side)/2,side,side);}
+        w=source.getWidth();h=source.getHeight();float scale=Math.min(1f,limit/(float)Math.max(w,h));
+        Matrix m=new Matrix();m.postScale(scale,scale);m.postRotate(degrees);
+        Bitmap transformed=Bitmap.createBitmap(source,0,0,w,h,m,true);
+        if(source!=original&&source!=transformed)source.recycle();
+        Bitmap output=Bitmap.createBitmap(transformed.getWidth(),transformed.getHeight(),Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(output);c.drawColor(Color.WHITE);
+        Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        ColorMatrix cm=new ColorMatrix();cm.setSaturation(saturation.getProgress()/100f);
+        float k=contrast.getProgress()/100f,offset=128*(1-k)+(brightness.getProgress()-100)*1.7f;
+        cm.postConcat(new ColorMatrix(new float[]{k,0,0,0,offset,0,k,0,0,offset,0,0,k,0,offset,0,0,0,1,0}));
+        paint.setColorFilter(new ColorMatrixColorFilter(cm));c.drawBitmap(transformed,0,0,paint);
+        if(transformed!=original)transformed.recycle();return output;
+    }
+    private void refreshPreview(){
+        if(original==null||saturation==null)return;
+        try{Bitmap next=render(768);image.setImageBitmap(next);if(preview!=null)preview.recycle();preview=next;
+            info.setText(original.getWidth()+" × "+original.getHeight()+" px • "+(square?"Square crop":"Original ratio")+" • "+degrees+"°");
+        }catch(Exception|OutOfMemoryError e){info.setText("Preview unavailable. Try a smaller photo.");}
+    }
+    private void confirmAsk(){
+        if(original==null)return;
+        if(!new CredentialVault(this).hasKey()){result.setText("Save and remember your Gemini API key in MyAI chat settings first.");return;}
+        new AlertDialog.Builder(this).setTitle("Send photo to Gemini?")
+          .setMessage("Your selected, edited photo and question will be sent to Google for analysis. Use an unbilled Gemini project to avoid charges. Free quota and model availability vary. Avoid sensitive photos.")
+          .setNegativeButton("Cancel",null).setPositiveButton("Send photo",(d,w)->analyze()).show();
+    }
+    private void analyze(){
+        final String prompt=question.getText().toString().trim();final byte[] imageBytes;
+        try{Bitmap b=render(1024);ByteArrayOutputStream out=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,85,out);b.recycle();imageBytes=out.toByteArray();}
+        catch(Exception|OutOfMemoryError e){result.setText("Could not prepare photo.");return;}
+        ask.setEnabled(false);result.setText("Analyzing photo…");
+        new Thread(()->{
+            String answer;HttpURLConnection connection=null;
+            try{
+                String key=new CredentialVault(this).read();if(key.isEmpty())throw new IOException("Missing key");
+                connection=(HttpURLConnection)new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent").openConnection();
+                connection.setRequestMethod("POST");connection.setConnectTimeout(15000);connection.setReadTimeout(35000);connection.setDoOutput(true);connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("Content-Type","application/json");connection.setRequestProperty("x-goog-api-key",key);
+                JSONArray parts=new JSONArray().put(new JSONObject().put("text",prompt.isEmpty()?"Describe the photo, read any visible text, and suggest practical edits.":prompt))
+                  .put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","image/jpeg").put("data",android.util.Base64.encodeToString(imageBytes,android.util.Base64.NO_WRAP))));
+                JSONObject payload=new JSONObject().put("contents",new JSONArray().put(new JSONObject().put("parts",parts))).put("generationConfig",new JSONObject().put("maxOutputTokens",1200));
+                try(OutputStream out=connection.getOutputStream()){out.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+                int code=connection.getResponseCode();
+                if(code!=200){answer=code==429?"Gemini quota reached. Local editing is still free.":code==401||code==403?"Gemini key or free access unavailable. Check your project in AI Studio.":code==404?"Photo analysis model unavailable for your project. Local edits still work.":"Gemini could not analyze this photo (HTTP "+code+").";}
+                else{
+                    ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=connection.getInputStream()){byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>1000000)throw new IOException("large response");out.write(buffer,0,n);}}
+                    JSONObject response=new JSONObject(out.toString("UTF-8"));JSONArray candidates=response.optJSONArray("candidates");StringBuilder t=new StringBuilder();
+                    if(candidates!=null&&candidates.length()>0){JSONArray p=candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts");for(int i=0;i<p.length();i++){String v=p.getJSONObject(i).optString("text");if(!v.isEmpty())t.append(v).append("\n");}}
+                    answer=t.length()>0?t.toString().trim():"Gemini returned no text. Try a different question.";
+                }
+            }catch(Exception e){answer="Gemini analysis failed. Check your connection and saved key. Local editing remains available.";}finally{if(connection!=null)connection.disconnect();}
+            final String output=answer;runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){result.setText(output);ask.setEnabled(true);}});
+        }).start();
+    }
 }
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/UpdateFileProvider.java)"
