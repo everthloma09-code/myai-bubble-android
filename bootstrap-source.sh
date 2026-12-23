@@ -380,6 +380,7 @@ public final class BubbleService extends Service {
     }
     private void style(){
         if(bubble==null)return;
+        bubble.setImageResource(MainActivity.bubbleDrawable(prefs()));
         params.width=params.height=size();
         params.x=prefs().getInt("x",dp(12));params.y=prefs().getInt("y",dp(220));
         bubble.setAlpha(Math.max(.4f,Math.min(1f,prefs().getInt("opacity",MainActivity.DEFAULT_OPACITY)/100f)));
@@ -803,6 +804,15 @@ public final class MainActivity extends Activity {
     private TextView updateStatus;
     private UpdateManager.Release availableUpdate;
     private SharedPreferences prefs;
+    static final String[] DESIGN_KEYS={"monogram","orb","ring"};
+    static final String[] DESIGN_LABELS={"Graphite M","Abstract Orb","Minimal Ring"};
+    static final int[] DESIGN_DRAWABLES={R.drawable.orb,R.drawable.orb_abstract,R.drawable.orb_ring};
+    static int designIndex(SharedPreferences prefs){
+        String selected=prefs.getString("bubble_design","monogram");
+        for(int i=0;i<DESIGN_KEYS.length;i++)if(DESIGN_KEYS[i].equals(selected))return i;
+        return 0;
+    }
+    static int bubbleDrawable(SharedPreferences prefs){return DESIGN_DRAWABLES[designIndex(prefs)];}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     static Intent assistantIntent(){return new Intent(Intent.ACTION_VIEW,Uri.parse(URL));}
     private TextView text(String content,int size,int color){
@@ -888,7 +898,7 @@ public final class MainActivity extends Activity {
             android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());
             v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
         });
-        ImageView img=new ImageView(this);img.setImageResource(R.drawable.orb);
+        ImageView img=new ImageView(this);img.setImageResource(bubbleDrawable(prefs));
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(80),dp(80));ip.gravity=Gravity.CENTER;stack.addView(img,ip);
         TextView title=text("MyAI",28,0xffe8e9e7);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.CENTER);stack.addView(title);
         TextView sub=text("Your assistant, wherever you work.",15,0xffbfc5c3);sub.setGravity(Gravity.CENTER);stack.addView(sub);
@@ -908,6 +918,31 @@ public final class MainActivity extends Activity {
         installUpdate=button("Install verified update",true,this::installAvailableUpdate);installUpdate.setVisibility(View.GONE);stack.addView(installUpdate);
         stack.addView(text("MyAI checks the official personal GitHub release. Android asks before installing. Future updates use the same signing key and preserve app data.",14,0xffbfc5c3));
         stack.addView(text("Customize",20,0xffe8e9e7));
+        stack.addView(text("Floating bubble design",16,0xffd6dad7));
+        stack.addView(text("Choose a design. Changes apply immediately.",14,0xffbfc5c3));
+        LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.VERTICAL);
+        RadioButton[] selection=new RadioButton[DESIGN_KEYS.length];
+        for(int i=0;i<DESIGN_KEYS.length;i++){
+            final int index=i;
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setBackground(rounded(0xff303436,14));
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(72));rp.setMargins(0,dp(4),0,dp(4));
+            ImageView preview=new ImageView(this);preview.setImageResource(DESIGN_DRAWABLES[i]);
+            row.addView(preview,new LinearLayout.LayoutParams(dp(52),dp(52)));
+            RadioButton radio=new RadioButton(this);radio.setText(DESIGN_LABELS[i]);radio.setTextColor(0xffe8e9e7);
+            radio.setTextSize(16);radio.setButtonTintList(android.content.res.ColorStateList.valueOf(0xffb7d5c6));
+            LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(0,-1,1);labelParams.leftMargin=dp(12);
+            row.addView(radio,labelParams);selection[i]=radio;
+            radio.setChecked(i==designIndex(prefs));
+            View.OnClickListener choose=v->{
+                prefs.edit().putString("bubble_design",DESIGN_KEYS[index]).apply();
+                for(int j=0;j<selection.length;j++)selection[j].setChecked(j==index);
+                img.setImageResource(DESIGN_DRAWABLES[index]);refreshBubble();
+            };
+            radio.setOnClickListener(choose);row.setOnClickListener(choose);
+            choices.addView(row,rp);
+        }
+        stack.addView(choices);
         sizeLabel=text("",15,0xffd6dad7);stack.addView(sizeLabel);
         SeekBar size=new SeekBar(this);size.setMax(48);size.setProgress(Math.max(0,Math.min(48,prefs.getInt("size",DEFAULT_SIZE)-48)));stack.addView(size);
         sizeLabel.setText("Bubble size: "+(48+size.getProgress())+" dp");
@@ -1068,6 +1103,35 @@ cat > app/src/main/res/drawable/orb.xml <<'MYAI_SOURCE_EOF'
     <!-- Graphite ceramic medallion with a restrained metallic edge. -->
     <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
         <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="6" android:endX="79" android:endY="95"
+                android:startColor="#737D7E" android:centerColor="#343C3F" android:endColor="#1A1E21" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48,3.8 A44.2,44.2 0,1 1,48 92.2 A44.2,44.2 0,1 1,48 3.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="10" android:endX="84" android:endY="88"
+                android:startColor="#353C40" android:centerColor="#252B2F" android:endColor="#191D20" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M19,28 A35,35 0,0 1,75 24" android:fillColor="#00000000"
+        android:strokeColor="#778384" android:strokeAlpha="0.38" android:strokeWidth="1.4" android:strokeLineCap="round"/>
+    <!-- Original MyAI monogram: open geometric M, rounded terminals. -->
+    <path android:pathData="M27,62 L27,34 Q27,31 30,34 L48,54 L65,34 Q68,31 68,35 L68,62"
+        android:fillColor="#00000000" android:strokeColor="#E5EBE9" android:strokeWidth="6.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M48,69 A3.6,3.6 0,1 1,48 76.2 A3.6,3.6 0,1 1,48 69 Z"
+        android:fillColor="#A5C9B8"/>
+</vector>
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/res/drawable/orb_abstract.xml)"
+cat > app/src/main/res/drawable/orb_abstract.xml <<'MYAI_SOURCE_EOF'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <!-- Graphite ceramic medallion with a restrained metallic edge. -->
+    <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
+        <aapt:attr name="android:fillColor">
             <gradient android:startX="14" android:startY="5" android:endX="83" android:endY="95"
                 android:startColor="#828B8E" android:centerColor="#343A3D" android:endColor="#181C1F" android:type="linear"/>
         </aapt:attr>
@@ -1093,6 +1157,20 @@ cat > app/src/main/res/drawable/orb.xml <<'MYAI_SOURCE_EOF'
     </path>
     <path android:pathData="M48,29 A19,19 0,1 1,48 67 A19,19 0,1 1,48 29 Z"
         android:fillColor="#00000000" android:strokeColor="#849B93" android:strokeAlpha="0.64" android:strokeWidth="0.8"/>
+</vector>
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/res/drawable/orb_ring.xml)"
+cat > app/src/main/res/drawable/orb_ring.xml <<'MYAI_SOURCE_EOF'
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="12" android:startY="4" android:endX="86" android:endY="96" android:startColor="#747C80" android:centerColor="#34383B" android:endColor="#171A1D" android:type="linear"/></aapt:attr>
+    </path>
+    <path android:pathData="M48,4 A44,44 0,1 1,48 92 A44,44 0,1 1,48 4 Z">
+        <aapt:attr name="android:fillColor"><gradient android:centerX="33" android:centerY="24" android:gradientRadius="74" android:startColor="#353B3F" android:endColor="#1A1D20" android:type="radial"/></aapt:attr>
+    </path>
+    <path android:pathData="M48,25 A23,23 0,1 1,48 71 A23,23 0,1 1,48 25 Z" android:fillColor="#00000000" android:strokeColor="#9CADA9" android:strokeWidth="3.5"/>
+    <path android:pathData="M48,25 A23,23 0,0 1,71 48" android:fillColor="#00000000" android:strokeColor="#E9EEEB" android:strokeWidth="4.5" android:strokeLineCap="round"/>
+    <path android:pathData="M48,44 A4,4 0,1 1,48 52 A4,4 0,1 1,48 44 Z" android:fillColor="#B7D5C6"/>
 </vector>
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/res/values/styles.xml)"
