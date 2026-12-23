@@ -46,8 +46,15 @@ Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname README.md)"
 cat > README.md <<'MYAI_SOURCE_EOF'
-# MyAI 0.10 native charcoal chat
-Retains application ID com.everth.myai, versionCode 10, and permanent signing certificate. The trusted MyAI web view applies bundled charcoal CSS after each page load, including chat content, message composer, modal screens and controls. Explicit light preferences remain available. No URL, history storage keys, update mechanism, or permissions change. Real device testing remains pending.
+# MyAI 0.11.0 compact conversation
+Android overlay source. The app ID and permanent release signing configuration remain unchanged.
+The first launch resets only the floating panel dimensions to a nearly full-screen default.
+The toolbar includes Settings, Expand, Reload and Collapse. Settings contains the original
+Team, New chat, mode, Skills, Documents and Connectors controls. The original chat and
+composer remain in the floating window. The native charcoal stylesheet is retained.
+No API key, chat-history, or profile storage keys are changed. This release does not
+change Gemini model selection or quotas. Requires compilation and signing with the
+existing permanent certificate before Android installation. Real-device testing pending.
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
@@ -59,8 +66,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '0.10.0'
+        versionCode 11
+        versionName '0.11.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -126,6 +133,67 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 :root:not([data-theme="light"]) :is(button,a,input,textarea,select):focus-visible{outline:2px solid #b7d5c6;outline-offset:3px}
 #backupText{width:100%;margin-top:6px;border:1px solid var(--line);border-radius:12px;min-height:120px}
 @media (max-height:440px){.welcome{margin-top:12px}.orb{height:54px;width:54px;margin-bottom:12px}.suggestions{margin-top:12px}.suggestions button{min-height:40px}header{padding-block:5px}}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/assets/overlay-layout.js)"
+cat > app/src/main/assets/overlay-layout.js <<'MYAI_SOURCE_EOF'
+(function () {
+  'use strict';
+  if (document.getElementById('myai-compact-style')) return;
+  const app = document.querySelector('.app');
+  const prefs = document.getElementById('prefs');
+  const body = prefs && prefs.querySelector('.settings-body');
+  const nav = app && app.querySelector('.workspace-nav');
+  const modes = app && app.querySelector('.modes');
+  const status = app && app.querySelector('.status');
+  const team = document.getElementById('team');
+  const fresh = document.getElementById('new');
+  const settings = document.getElementById('settings');
+  if (!app || !body || !nav || !modes || !status || !team || !fresh || !settings ||
+      !document.getElementById('chat') || !document.getElementById('form')) return;
+  // Move the original controls, retaining their existing handlers and selected modes.
+  const section = document.createElement('section');
+  section.id = 'myai-compact-menu';
+  const heading = (name) => {
+    const h = document.createElement('h3');
+    h.textContent = name;
+    section.appendChild(h);
+  };
+  heading('Conversation');
+  section.appendChild(status);
+  const buttons = document.createElement('div');
+  buttons.className = 'myai-settings-grid';
+  buttons.append(team, fresh);
+  section.appendChild(buttons);
+  heading('Answer mode');
+  section.appendChild(modes);
+  heading('Tools');
+  section.appendChild(nav);
+  for (const b of [team, fresh, ...nav.querySelectorAll('button')]) {
+    b.addEventListener('click', () => { if (prefs.open) prefs.close(); }, true);
+  }
+  body.prepend(section);
+  const style = document.createElement('style');
+  style.id = 'myai-compact-style';
+  style.textContent = `
+    html,body{height:100%;min-height:0;overflow:hidden}
+    #bubble,#installApp,#footer-note,.app>header{display:none!important}
+    .app{height:100dvh!important;min-height:0;max-width:none!important;padding:0 8px!important;display:flex;flex-direction:column}
+    .app #chat{flex:1 1 0%;min-height:0;overflow-y:auto;padding:8px 0 12px!important;overscroll-behavior:contain}
+    .app>footer{flex:0 0 auto;padding:4px 0!important}
+    #form{padding:4px!important;gap:4px!important}
+    #myai-compact-menu{display:grid;gap:8px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+    #myai-compact-menu h3{margin:8px 0 0}
+    #myai-compact-menu .status{padding:0;min-height:24px}
+    #myai-compact-menu .workspace-nav,#myai-compact-menu .modes,.myai-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0;margin:0;overflow:visible}
+    #myai-compact-menu button{min-height:44px;white-space:normal;padding:8px!important;font-size:14px!important;margin:0!important}
+    dialog{max-height:94dvh!important;max-width:96vw!important;padding:14px!important;overflow-y:auto}
+    .welcome{margin:12px auto!important}
+    .welcome .orb{width:48px;height:48px;margin-bottom:8px}
+    .welcome h1{font-size:23px}
+    .suggestions{margin-top:10px!important}
+  `;
+  document.head.appendChild(style);
+})();
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleService.java)"
 cat > app/src/main/java/com/everth/aibubble/BubbleService.java <<'MYAI_SOURCE_EOF'
@@ -274,15 +342,15 @@ public final class BubbleService extends Service {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(38));lp.setMargins(dp(5),0,0,0);b.setLayoutParams(lp);
         return b;
     }
-    private String charcoalStyle(){
-        try(java.io.InputStream in=getAssets().open("overlay-charcoal.css");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+    private String readAsset(String filename,String fallback){
+        try(java.io.InputStream in=getAssets().open(filename);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
             byte[] buffer=new byte[4096];int length;
             while((length=in.read(buffer))!=-1)out.write(buffer,0,length);
             return out.toString("UTF-8");
-        }catch(java.io.IOException e){return ":root{background:#202224;color:#e8e9e7}";}
+        }catch(java.io.IOException e){return fallback;}
     }
     private void applyCharcoal(WebView view){
-        String css=org.json.JSONObject.quote(charcoalStyle());
+        String css=org.json.JSONObject.quote(readAsset("overlay-charcoal.css",":root{background:#202224;color:#e8e9e7}"));
         view.evaluateJavascript("(function(){var s=document.getElementById('myai-native-charcoal');"
           +"if(!s){s=document.createElement('style');s.id='myai-native-charcoal';document.head.appendChild(s);}s.textContent="+css+";"
           +"var preference='system';try{preference=JSON.parse(localStorage.getItem('everthPrefs')||'{}').theme||'system';}catch(e){}"
@@ -300,15 +368,17 @@ public final class BubbleService extends Service {
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         panel.addView(layout,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(6),dp(8),dp(6));header.setBackgroundColor(0xff292c2e);
+        header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(10),dp(3),dp(5),dp(3));header.setBackgroundColor(0xff292c2e);
         TextView title=new TextView(this);title.setText("MyAI  ⋮⋮");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe8e9e7);title.setTypeface(null,android.graphics.Typeface.BOLD);
         header.addView(title,new LinearLayout.LayoutParams(0,-1,1f));
         title.setGravity(Gravity.CENTER_VERTICAL);
         View.OnTouchListener move=geometryGesture(false);
         header.setOnTouchListener(move);title.setOnTouchListener(move);
+        header.addView(headerButton("⚙","Open MyAI settings",this::openSettings));
+        header.addView(headerButton("⛶","Expand conversation",this::maximizePanel));
         header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
         header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
-        layout.addView(header,new LinearLayout.LayoutParams(-1,dp(50)));
+        layout.addView(header,new LinearLayout.LayoutParams(-1,dp(44)));
         chat=new WebView(this);chat.setBackgroundColor(0xff202224);
         WebSettings settings=chat.getSettings();
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
@@ -317,7 +387,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.10");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.11");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -329,7 +399,7 @@ public final class BubbleService extends Service {
             @Override public void onPageFinished(WebView w,String url){
                 if(!trusted(Uri.parse(url)))return;
                 applyCharcoal(w);
-                w.evaluateJavascript("(function(){if(document.getElementById('myai-overlay-style'))return;var s=document.createElement('style');s.id='myai-overlay-style';s.textContent='#bubble,#installApp,#footer-note{display:none!important}.app{padding:0 8px!important;height:100dvh!important}header{padding:5px 0!important}.brand img{width:32px!important;height:32px!important}.brand strong{font-size:16px!important}.brand small{display:none!important}.workspace-nav{gap:4px!important}.workspace-nav button{font-size:11px!important;padding:6px 5px!important}.status{padding:3px 0!important}footer{padding:5px 0!important}.modes{margin-bottom:4px!important}.modes button{padding:5px 8px!important;font-size:11px!important}.welcome{margin:10px auto!important}.orb{height:48px!important;width:48px!important;margin-bottom:10px!important}h1{font-size:23px!important}.suggestions{margin-top:12px!important}.suggestions button{min-height:38px!important;font-size:12px!important;padding:6px!important}';document.head.appendChild(s);})()",null);
+                w.evaluateJavascript(readAsset("overlay-layout.js",""),null);
             }
         });
         chat.setWebChromeClient(new WebChromeClient(){
@@ -357,8 +427,8 @@ public final class BubbleService extends Service {
         resizeHandle.setContentDescription("Drag the bottom right handle to resize the chat; tap to reset size.");
         resizeHandle.setClickable(true);resizeHandle.setOnClickListener(v->resetPanel());
         resizeHandle.setOnTouchListener(geometryGesture(true));
-        footer.addView(resizeHandle,new LinearLayout.LayoutParams(dp(108),dp(38)));
-        layout.addView(footer,new LinearLayout.LayoutParams(-1,dp(44)));
+        footer.addView(resizeHandle,new LinearLayout.LayoutParams(dp(100),dp(30)));
+        layout.addView(footer,new LinearLayout.LayoutParams(-1,dp(32)));
         chat.loadUrl(MainActivity.URL);
     }
     private int[] panelBounds(){
@@ -371,8 +441,13 @@ public final class BubbleService extends Service {
     private int minHeight(int max){return Math.min(dp(340),max);}
     private void readPanelGeometry(){
         int[] screen=availableSize();
-        int w=Math.min(dp(420),Math.max(minWidth(screen[0]),screen[0]-dp(20)));
-        int h=Math.min(dp(620),Math.max(minHeight(screen[1]),(int)(screen[1]*.82)));
+        int w=Math.min(dp(560),Math.max(minWidth(screen[0]),screen[0]-dp(8)));
+        int h=Math.max(minHeight(screen[1]),screen[1]-dp(12));
+        // Upgrade the previous cramped geometry once; leave all non-layout preferences intact.
+        if(!prefs().getBoolean("panel_layout_v11",false)){
+            prefs().edit().remove("panel_width").remove("panel_height").remove("panel_x").remove("panel_y")
+                .putBoolean("panel_layout_v11",true).apply();
+        }
         preferredWidth=prefs().getInt("panel_width",w);
         preferredHeight=prefs().getInt("panel_height",h);
         preferredX=prefs().getInt("panel_x",Math.max(0,(screen[0]-w)/2));
@@ -381,6 +456,18 @@ public final class BubbleService extends Service {
     private void rememberPanel(){
         prefs().edit().putInt("panel_width",preferredWidth).putInt("panel_height",preferredHeight)
             .putInt("panel_x",preferredX).putInt("panel_y",preferredY).apply();
+    }
+    private void openSettings(){
+        if(chat==null||chat.getUrl()==null||!trusted(Uri.parse(chat.getUrl())))return;
+        chat.evaluateJavascript("(function(){var b=document.getElementById('settings'),d=document.getElementById('prefs');if(b&&d&&!d.open)b.click();})()",null);
+    }
+    private void maximizePanel(){
+        int[] screen=availableSize();
+        preferredWidth=Math.max(minWidth(screen[0]),screen[0]-dp(4));
+        preferredHeight=Math.max(minHeight(screen[1]),screen[1]-dp(4));
+        preferredX=Math.max(0,(screen[0]-preferredWidth)/2);
+        preferredY=Math.max(0,(screen[1]-preferredHeight)/2);
+        rememberPanel();applyPanelGeometry();
     }
     private void resetPanel(){
         prefs().edit().remove("panel_width").remove("panel_height").remove("panel_x").remove("panel_y").apply();
