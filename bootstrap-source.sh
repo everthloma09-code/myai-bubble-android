@@ -59,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 15
-        versionName '0.15.0'
+        versionCode 16
+        versionName '0.16.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -127,6 +127,13 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 :root:not([data-theme="light"]) :is(button,a,input,textarea,select):focus-visible{outline:2px solid #b7d5c6;outline-offset:3px}
 #backupText{width:100%;margin-top:6px;border:1px solid var(--line);border-radius:12px;min-height:120px}
 @media (max-height:440px){.welcome{margin-top:12px}.orb{height:54px;width:54px;margin-bottom:12px}.suggestions{margin-top:12px}.suggestions button{min-height:40px}header{padding-block:5px}}
+
+/* Optional deeper dark theme, kept separate from the comfortable charcoal default. */
+:root[data-theme="black"]{color-scheme:dark;background:#101112;color:#e5e8e7;--line:#303233;--panel:#1a1c1d;--accent:#b7d5c6}
+:root[data-theme="black"] .app{background:#101112}
+:root[data-theme="black"] :is(dialog,.msg-content,#form,.suggestions button,.workspace-nav button,.skill-card,.profile-choice,.result-row){background:#1b1d1e;border-color:#343738;color:#e5e8e7}
+:root[data-theme="black"] .user .msg-content{background:#293c35;color:#edf2ed;border-color:#40564b}
+:root[data-theme="black"] :is(input:not([type=checkbox]),select,.settings-body textarea,#quickText,#itemContent,#privateOutput,#backupText){background:#141617;color:#e5e8e7;border-color:#363a39}
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/assets/overlay-credentials.js)"
 cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
@@ -399,7 +406,7 @@ public final class BubbleService extends Service {
         if(intent!=null&&"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
         if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
         if(bubble!=null){
-            try{style();manager.updateViewLayout(bubble,params);}catch(Exception e){stopSelf();}
+            try{style();manager.updateViewLayout(bubble,params);applyCharcoal(chat);}catch(Exception e){stopSelf();}
             return START_NOT_STICKY;
         }
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -463,12 +470,36 @@ public final class BubbleService extends Service {
         }catch(java.io.IOException e){return fallback;}
     }
     private void applyCharcoal(WebView view){
+        if(view==null||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
         String css=org.json.JSONObject.quote(readAsset("overlay-charcoal.css",":root{background:#202224;color:#e8e9e7}"));
+        String theme=org.json.JSONObject.quote(MainActivity.THEME_KEYS[MainActivity.themeIndex(prefs())]);
         view.evaluateJavascript("(function(){var s=document.getElementById('myai-native-charcoal');"
           +"if(!s){s=document.createElement('style');s.id='myai-native-charcoal';document.head.appendChild(s);}s.textContent="+css+";"
-          +"var preference='system';try{preference=JSON.parse(localStorage.getItem('everthPrefs')||'{}').theme||'system';}catch(e){}"
-          +"if(preference!=='light'){document.documentElement.dataset.theme='dark';var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content='#202224';}"
-          +"var option=document.querySelector('#theme option[value=dark]');if(option)option.textContent='Soft charcoal';})()",null);
+          +"window.myaiNativeTheme="+theme+";"
+          +"if(window.myaiNativeAppearanceObserver)window.myaiNativeAppearanceObserver.disconnect();"
+          +"function apply(){var t=window.myaiNativeTheme,r=document.documentElement;if(r.dataset.theme!==t)r.dataset.theme=t;"
+          +"var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content=t==='light'?'#f2f6fc':t==='black'?'#101112':'#202224';"
+          +"var select=document.getElementById('theme');if(select){select.value=t==='light'?'light':'dark';var label=select.closest('label');if(label)label.style.display='none';"
+          +"if(!document.getElementById('myai-native-appearance-note')&&label){var n=document.createElement('small');n.id='myai-native-appearance-note';n.textContent='Change chat appearance using the MyAI gear menu.';label.after(n);}}}"
+          +"apply();window.myaiNativeAppearanceObserver=new MutationObserver(apply);"
+          +"window.myaiNativeAppearanceObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});"
+          +"var settings=document.getElementById('settings');if(settings&&!settings.dataset.nativeAppearanceBound){settings.dataset.nativeAppearanceBound='1';settings.addEventListener('click',function(){setTimeout(apply,0);});}"
+          +"})()",null);
+    }
+    private void showSettingsMenu(){
+        if(!panelOpen)return;
+        try{
+            int selected=MainActivity.themeIndex(prefs());
+            String[] options={"Chat settings (API key, skills, team)","Soft charcoal"+(selected==0?"  ✓":""),"AMOLED black"+(selected==1?"  ✓":""),"Soft light"+(selected==2?"  ✓":"")};
+            jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
+                .setTitle("MyAI settings").setItems(options,(dialog,which)->{
+                    if(which==0){openSettings();return;}
+                    prefs().edit().putString("chat_theme",MainActivity.THEME_KEYS[which-1]).apply();
+                    applyCharcoal(chat);
+                }).setNegativeButton("Cancel",null).create();
+            jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            jsDialog.show();
+        }catch(Exception e){Toast.makeText(this,"Open MyAI > Customize > Choose chat theme.",Toast.LENGTH_LONG).show();}
     }
     private void closeCredentialPort(){
         if(credentialPort!=null){try{credentialPort.close();}catch(Exception ignored){}credentialPort=null;}
@@ -526,7 +557,7 @@ public final class BubbleService extends Service {
         title.setGravity(Gravity.CENTER_VERTICAL);
         View.OnTouchListener move=geometryGesture(false);
         header.setOnTouchListener(move);title.setOnTouchListener(move);
-        header.addView(headerButton("⚙","Open MyAI settings",this::openSettings));
+        header.addView(headerButton("⚙","Open MyAI settings and appearance",this::showSettingsMenu));
         header.addView(headerButton("⛶","Expand conversation",this::maximizePanel));
         header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
         header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
@@ -539,7 +570,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.15");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.16");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -696,7 +727,7 @@ public final class BubbleService extends Service {
                 }
                 return insets;
             });
-            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
+            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);applyCharcoal(chat);
             panel.requestApplyInsets();panel.requestFocus();
         }catch(Exception e){hideChat();Toast.makeText(this,"Unable to open floating chat. Try again.",Toast.LENGTH_LONG).show();}
     }
@@ -820,6 +851,13 @@ public final class MainActivity extends Activity {
         return 0;
     }
     static int bubbleDrawable(SharedPreferences prefs){return DESIGN_DRAWABLES[designIndex(prefs)];}
+    static final String[] THEME_KEYS={"dark","black","light"};
+    static final String[] THEME_LABELS={"Soft charcoal","AMOLED black","Soft light"};
+    static int themeIndex(SharedPreferences prefs){
+        String selected=prefs.getString("chat_theme","dark");
+        for(int i=0;i<THEME_KEYS.length;i++)if(THEME_KEYS[i].equals(selected))return i;
+        return 0;
+    }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     static Intent assistantIntent(){return new Intent(Intent.ACTION_VIEW,Uri.parse(URL));}
     private TextView text(String content,int size,int color){
@@ -926,6 +964,15 @@ public final class MainActivity extends Activity {
         installUpdate=button("Install verified update",true,this::installAvailableUpdate);installUpdate.setVisibility(View.GONE);stack.addView(installUpdate);
         stack.addView(text("MyAI checks the official personal GitHub release. Android asks before installing. Future updates use the same signing key and preserve app data.",14,0xffbfc5c3));
         stack.addView(text("Customize",20,0xffe8e9e7));
+        stack.addView(text("Chat appearance",16,0xffd6dad7));
+        TextView themeLabel=text("Current: "+THEME_LABELS[themeIndex(prefs)],14,0xffbfc5c3);stack.addView(themeLabel);
+        stack.addView(button("Choose chat theme",false,()->{
+            new android.app.AlertDialog.Builder(this).setTitle("Chat appearance")
+                .setSingleChoiceItems(THEME_LABELS,themeIndex(prefs),(dialog,which)->{
+                    prefs.edit().putString("chat_theme",THEME_KEYS[which]).apply();
+                    themeLabel.setText("Current: "+THEME_LABELS[which]);refreshBubble();dialog.dismiss();
+                }).setNegativeButton("Cancel",null).show();
+        }));
         stack.addView(text("Floating bubble design",16,0xffd6dad7));
         stack.addView(text("Choose a design. Changes apply immediately.",14,0xffbfc5c3));
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.VERTICAL);
