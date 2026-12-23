@@ -57,12 +57,13 @@ jobs:
           data=json.loads(os.environ["MYAI_SIGNING_BUNDLE"])
           d=Path(os.environ["PRIVATE"])
           (d/"key.p12").write_bytes(base64.b64decode(data["keystore_b64"],validate=True))
-          (d/"password").write_text(data["password"])
+          (d/"password").write_text(data["password"] + "\n")
+          (d/"key-password").write_text(data["password"] + "\n")
           PY
           unset MYAI_SIGNING_BUNDLE
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/password" --out deliverables/MyAI_Bubble_v0.8.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.8.apk "$PRIVATE/aligned.apk"
           "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.8.apk > deliverables/SIGNATURE.txt
           grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
           "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.8.apk > deliverables/APKINFO.txt
