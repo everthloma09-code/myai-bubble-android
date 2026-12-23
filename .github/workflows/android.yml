@@ -38,19 +38,39 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-      - name: Build personal APK
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Verify APK signature and package
+      - name: Build unsigned stable APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Sign and verify with permanent MyAI certificate
+        env:
+          MYAI_SIGNING_BUNDLE: ${{ secrets.MYAI_SIGNING_BUNDLE }}
+        shell: bash
         run: |
+          set +x
+          umask 077
           mkdir -p deliverables
-          cp app/build/outputs/apk/debug/app-debug.apk deliverables/MyAI_Bubble_v0.7.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliverables/MyAI_Bubble_v0.7.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliverables/MyAI_Bubble_v0.7.apk > deliverables/APKINFO.txt
-          head -20 deliverables/APKINFO.txt
+          PRIVATE=$(mktemp -d)
+          export PRIVATE
+          trap 'rm -rf "$PRIVATE"' EXIT
+          python3 - <<'PY'
+          import os, json, base64
+          from pathlib import Path
+          data=json.loads(os.environ["MYAI_SIGNING_BUNDLE"])
+          d=Path(os.environ["PRIVATE"])
+          (d/"key.p12").write_bytes(base64.b64decode(data["keystore_b64"],validate=True))
+          (d/"password").write_text(data["password"])
+          PY
+          unset MYAI_SIGNING_BUNDLE
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/password" --out deliverables/MyAI_Bubble_v0.8.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.8.apk > deliverables/SIGNATURE.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.8.apk > deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='8' versionName='0.8.0'" deliverables/APKINFO.txt
           cd deliverables
-          sha256sum MyAI_Bubble_v0.7.apk > SHA256SUMS.txt
+          sha256sum MyAI_Bubble_v0.8.apk > SHA256SUMS.txt
       - name: Package source for offline backup
-        run: zip -q -r deliverables/MyAI_Android_Source_v0.7.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.8.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: MyAI-Bubble-Android
@@ -60,4 +80,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.7.0 deliverables/MyAI_Bubble_v0.7.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/MyAI_Android_Source_v0.7.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.7.0" --notes "Free personal Android 8+ build. Tap the bubble to open an embedded floating chat without Chrome; drag the header to move, drag the Resize handle to resize, tap Resize to reset, and collapse to return to the bubble. Window geometry is remembered. Browser history and settings are separate. External account sign-in and some browser features require full MyAI. Debug-signed APK: uninstall the older native companion if Android reports a conflicting signature. Physical device testing not yet completed."
+          gh release create v0.8.0 deliverables/MyAI_Bubble_v0.8.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.8.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.8.0" --notes "First permanently signed MyAI Android release. Installs alongside the older temporary-signature companion using a new app ID. Back up conversations from the old app in Settings > Backup and restore, then import into the new app before removing the old one. No uninstall is required to start migration. Future releases must retain this package ID and certificate. MyAI checks for updates automatically, validates the checksum and installed signing certificate, and opens Android's installer for user confirmation. Chat backup excludes API keys, tokens and downloaded AI models. Physical device testing remains pending."
