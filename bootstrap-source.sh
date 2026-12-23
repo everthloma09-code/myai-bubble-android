@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Reconstruct the reviewed Android source; signing credentials are intentionally excluded.
+# Reconstruct reviewed source. No credentials.
 mkdir -p "$(dirname BUILD_ANDROID.ps1)"
 cat > BUILD_ANDROID.ps1 <<'MYAI_SOURCE_EOF'
 # Optional Windows personal APK build after Android Studio/SDK Platform 35 are installed.
@@ -44,6 +44,11 @@ if (-not (Test-Path $APK)) { throw 'APK not found after build.' }
 Write-Host ('APK created: ' + $APK)
 Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname README.md)"
+cat > README.md <<'MYAI_SOURCE_EOF'
+# MyAI 0.9 soft charcoal
+This release retains application ID com.everth.myai, versionCode 9, and the permanent signing certificate established in v0.8.0. It updates the launcher and floating window to warm graphite with muted sage controls, without changing existing local storage or preferences. The permanent signing key is excluded from this source. The web chat theme is managed through the existing Cloudflare Pages deployment; users can select Soft charcoal under Settings > Appearance. Install only the verified release from the official personal GitHub repository, or use the native updater. Physical device testing remains pending.
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
 plugins { id 'com.android.application' }
@@ -54,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName '0.8.0'
+        versionCode 9
+        versionName '0.9.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -186,7 +191,7 @@ public final class BubbleService extends Service {
             bubble.setContentDescription("Open MyAI assistant");bubble.setClickable(true);
             bubble.setBackground(new android.graphics.drawable.GradientDrawable());
             android.graphics.drawable.GradientDrawable circle=new android.graphics.drawable.GradientDrawable();
-            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);circle.setColor(0xff1c2447);
+            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);circle.setColor(0xff35423d);
             bubble.setBackground(circle);bubble.setClipToOutline(true);bubble.setElevation(dp(6));
             params=new WindowManager.LayoutParams(size(),size(),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
@@ -225,7 +230,7 @@ public final class BubbleService extends Service {
     private Button headerButton(String label,String description,Runnable action){
         Button b=new Button(this);b.setText(label);b.setContentDescription(description);
         b.setAllCaps(false);b.setTextSize(17);b.setMinWidth(dp(42));b.setMinimumWidth(dp(42));
-        b.setTextColor(0xffe6edff);b.setBackground(background(0xff263d66,10));
+        b.setTextColor(0xffe8e9e7);b.setBackground(background(0xff394a45,10));
         b.setPadding(dp(7),0,dp(7),0);b.setOnClickListener(v->action.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(38));lp.setMargins(dp(5),0,0,0);b.setLayoutParams(lp);
         return b;
@@ -237,12 +242,12 @@ public final class BubbleService extends Service {
                 return super.dispatchKeyEvent(e);
             }
         };
-        panel.setBackground(background(0xff101521,18));panel.setClipToOutline(true);panel.setElevation(dp(10));
+        panel.setBackground(background(0xff202224,18));panel.setClipToOutline(true);panel.setElevation(dp(10));
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         panel.addView(layout,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(6),dp(8),dp(6));header.setBackgroundColor(0xff1c2941);
-        TextView title=new TextView(this);title.setText("MyAI  ⋮⋮");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe9efff);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(6),dp(8),dp(6));header.setBackgroundColor(0xff292c2e);
+        TextView title=new TextView(this);title.setText("MyAI  ⋮⋮");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe8e9e7);title.setTypeface(null,android.graphics.Typeface.BOLD);
         header.addView(title,new LinearLayout.LayoutParams(0,-1,1f));
         title.setGravity(Gravity.CENTER_VERTICAL);
         View.OnTouchListener move=geometryGesture(false);
@@ -250,7 +255,7 @@ public final class BubbleService extends Service {
         header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
         header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
         layout.addView(header,new LinearLayout.LayoutParams(-1,dp(50)));
-        chat=new WebView(this);chat.setBackgroundColor(0xff101521);
+        chat=new WebView(this);chat.setBackgroundColor(0xff202224);
         WebSettings settings=chat.getSettings();
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
@@ -258,7 +263,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.8");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.9");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -291,9 +296,9 @@ public final class BubbleService extends Service {
         });
         layout.addView(chat,new LinearLayout.LayoutParams(-1,0,1f));
         LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        footer.setBackgroundColor(0xff1c2941);footer.setPadding(dp(8),0,dp(6),0);
-        resizeHandle=new TextView(this);resizeHandle.setText("Resize ↘");resizeHandle.setTextSize(14);resizeHandle.setTextColor(0xffdbe7ff);
-        resizeHandle.setGravity(Gravity.CENTER);resizeHandle.setBackground(background(0xff263d66,9));
+        footer.setBackgroundColor(0xff292c2e);footer.setPadding(dp(8),0,dp(6),0);
+        resizeHandle=new TextView(this);resizeHandle.setText("Resize ↘");resizeHandle.setTextSize(14);resizeHandle.setTextColor(0xffd8e4dd);
+        resizeHandle.setGravity(Gravity.CENTER);resizeHandle.setBackground(background(0xff394a45,9));
         resizeHandle.setContentDescription("Drag the bottom right handle to resize the chat; tap to reset size.");
         resizeHandle.setClickable(true);resizeHandle.setOnClickListener(v->resetPanel());
         resizeHandle.setOnTouchListener(geometryGesture(true));
@@ -457,7 +462,7 @@ public final class MainActivity extends Activity {
     }
     private Button button(String label,boolean primary,Runnable action){
         Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(16);
-        b.setBackground(rounded(primary?0xff4166bd:0xffe5ebf7,14));b.setTextColor(primary?Color.WHITE:0xff263d66);
+        b.setBackground(rounded(primary?0xffb7d5c6:0xff303436,14));b.setTextColor(primary?0xff23342c:0xffe8e9e7);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));p.setMargins(0,dp(6),0,dp(6));
         b.setLayoutParams(p);b.setOnClickListener(v->action.run());return b;
     }
@@ -524,7 +529,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xfff2f6fc);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff202224);
         LinearLayout stack=new LinearLayout(this);stack.setOrientation(LinearLayout.VERTICAL);
         stack.setPadding(dp(24),dp(24),dp(24),dp(30));scroll.addView(stack);
         if(Build.VERSION.SDK_INT>=35)scroll.setOnApplyWindowInsetsListener((v,insets)->{
@@ -533,32 +538,32 @@ public final class MainActivity extends Activity {
         });
         ImageView img=new ImageView(this);img.setImageResource(R.drawable.orb);
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(80),dp(80));ip.gravity=Gravity.CENTER;stack.addView(img,ip);
-        TextView title=text("MyAI",28,0xff24344e);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.CENTER);stack.addView(title);
-        TextView sub=text("Your assistant, wherever you work.",15,0xff50627e);sub.setGravity(Gravity.CENTER);stack.addView(sub);
-        status=text("",15,0xff263d66);status.setGravity(Gravity.CENTER);status.setBackground(rounded(0xffdce6fb,12));stack.addView(status);
-        stack.addView(text("Floating bubble",20,0xff24344e));
+        TextView title=text("MyAI",28,0xffe8e9e7);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.CENTER);stack.addView(title);
+        TextView sub=text("Your assistant, wherever you work.",15,0xffbfc5c3);sub.setGravity(Gravity.CENTER);stack.addView(sub);
+        status=text("",15,0xffd8e4dd);status.setGravity(Gravity.CENTER);status.setBackground(rounded(0xff344740,12));stack.addView(status);
+        stack.addView(text("Floating bubble",20,0xffe8e9e7));
         stack.addView(button("1. Allow floating permission",false,()->{
             try{startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}
             catch(Exception e){Toast.makeText(this,"Open Android Settings and search Display over other apps.",Toast.LENGTH_LONG).show();}
         }));
-        stack.addView(text("Select MyAI Bubble in Android settings and allow display over other apps. Return here afterward.",14,0xff50627e));
+        stack.addView(text("Select MyAI in Android settings and allow display over other apps. Return here afterward.",14,0xffbfc5c3));
         start=button("2. Start floating bubble",true,this::startBubble);stack.addView(start);
         stack.addView(button("Stop bubble",false,()->{stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
         stack.addView(button("Open full MyAI in browser",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
-        stack.addView(text("App updates",20,0xff24344e));
-        updateStatus=text("Checking for updates…",14,0xff50627e);stack.addView(updateStatus);
+        stack.addView(text("App updates",20,0xffe8e9e7));
+        updateStatus=text("Checking for updates…",14,0xffbfc5c3);stack.addView(updateStatus);
         stack.addView(button("Check for updates",false,this::checkUpdates));
         installUpdate=button("Install verified update",true,this::installAvailableUpdate);installUpdate.setVisibility(View.GONE);stack.addView(installUpdate);
-        stack.addView(text("MyAI checks the official personal GitHub release. Android asks before installing. Future updates use the same signing key and preserve app data.",14,0xff50627e));
-        stack.addView(text("Customize",20,0xff24344e));
-        sizeLabel=text("",15,0xff33476b);stack.addView(sizeLabel);
+        stack.addView(text("MyAI checks the official personal GitHub release. Android asks before installing. Future updates use the same signing key and preserve app data.",14,0xffbfc5c3));
+        stack.addView(text("Customize",20,0xffe8e9e7));
+        sizeLabel=text("",15,0xffd6dad7);stack.addView(sizeLabel);
         SeekBar size=new SeekBar(this);size.setMax(48);size.setProgress(Math.max(0,Math.min(48,prefs.getInt("size",DEFAULT_SIZE)-48)));stack.addView(size);
         sizeLabel.setText("Bubble size: "+(48+size.getProgress())+" dp");
         size.setContentDescription("Bubble size");size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar s,int v,boolean human){sizeLabel.setText("Bubble size: "+(48+v)+" dp");if(human){prefs.edit().putInt("size",48+v).apply();}}
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){refreshBubble();}
         });
-        opacityLabel=text("",15,0xff33476b);stack.addView(opacityLabel);
+        opacityLabel=text("",15,0xffd6dad7);stack.addView(opacityLabel);
         SeekBar opacity=new SeekBar(this);opacity.setMax(60);opacity.setProgress(Math.max(0,Math.min(60,prefs.getInt("opacity",DEFAULT_OPACITY)-40)));stack.addView(opacity);
         opacityLabel.setText("Visibility: "+(40+opacity.getProgress())+"%");
         opacity.setContentDescription("Bubble visibility");opacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -566,8 +571,8 @@ public final class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){refreshBubble();}
         });
         stack.addView(button("Reset bubble position",false,()->{prefs.edit().remove("x").remove("y").apply();refreshBubble();}));
-        stack.addView(text("Drag the bubble to move • Tap to open chat • Drag the chat header to move it • Drag the Resize handle to adjust its size • Tap Resize to reset the window.",14,0xff50627e));
-        stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xff50627e));
+        stack.addView(text("Drag the bubble to move • Tap to open chat • Drag the chat header to move it • Drag the Resize handle to adjust its size • Tap Resize to reset the window.",14,0xffbfc5c3));
+        stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xffbfc5c3));
         setContentView(scroll);updateStatus();checkUpdates();
     }
     @Override protected void onResume(){super.onResume();updateStatus();}
@@ -703,15 +708,15 @@ final class UpdateManager {
 }
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/res/drawable/orb.png)"
-base64 --decode > app/src/main/res/drawable/orb.png <<'MYAI_ICON_EOF'
+base64 -d > app/src/main/res/drawable/orb.png <<'MYAI_BINARY_EOF'
 iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAsSUlEQVR4nO2d6680y3XWn97iD0AiFhEQREQS4/h+t9/ubZ+THCeOZSySOHGCkxBI4sTGsZ3YPj4nJrF9fAwIIT4gpEgGnPh2jrnIEJI4EUh8eKc34NiKEAIh7vElQliB/Ae9+FBVaz1rVVXPvHPZe7+vZ+3ZM9XV1dWX+vWzVlX39Ax/9BnfjLOdbV+7uOkNONv9bWeAznaQnQE620F2BuhsB9kZoLMdZGeAznaQnQE620F2BuhsB9kZoLMdZGeAznaQnQE620F2BuhsB9kZoLMdZGeAznaQnQE620F2BuhsB9kZoLMdZH/kpjfg5u2t7/5lSP4DRMp7I8WJnC2f+Oh7b3Tzb9iGr7dbWt/+6EdzKtGgn8ZLQgQET3kLAEEcTDktT/3K4zexZzdjXxcAvfPxfyAAJE8WcgI6/GcYWYaitA0gBu0zH3//DezwNdqDDNC73v8xgLjJTgpdhEx2FA6ggkelyEMDDxBrlcgi//hTv3itO39d9gAC9PN/7VcBgyVbAsU+QtLpDiqMLFH/d0WonflPn/rAtR6OE9uDA9C7f+njMUshsUmfbsXOjQg6AIQmHE2AOuIkIiKf/cyHruO4nNgeBIDe84FPrBcQkZhuSxBzxDpDJHmAdmaoS9I/+0dPnO7IXIPd3wC994OfdNNDSUgs6dRHWuhEjIR1SEiKGKYaoG0MeVvy56/9kydPeJhOafclQO/90CeBQWkp3AxVwbYHS1Cg9lsu9PG+qyE+xknN0HaMlnbmr3/2r5/uuJ3C7j+AHn3iU0YPfXTwgWLUDqM9Nw6jfQCKU22MOvSkj1//7N845fE7st1PAL3viU8nVIiXAT18wD2xGp6OCDX6XY1uOw//9EFp5KFBz5JyFp/3m//8b57wUB7P7g+A3vfhTxM3A+vP0ESHjfti7cg5RtAuUQc/RscOYuOx2J7pOfrcr/2tkxzQ49l9ANBjH34KQ/5z9AysO4N9UpfLUmUomkadQf0trz+tCxYdt1UNHx5KzxKSv/UvbjVDtxqgx558qhBTuMmfnh4fT7semLT+mwG0tPTHRUGUWmUoFtiGTsOHBX+2yG//xt8+3XE+xG7v7RyPPfn0EO3iIn8OF5pxcTEMw0V5hfRwMWiBkpUTF/xezbUJN+kM9oleASDPphcAYLBXrABaJ3LRYfju17/nBttixW6jAj325NOqOk5/ygR8+LMSREMFKfiw1pV3N/pTSVGtQJUUrcnMTjnLsrRnLZr+l5/7Oyc67PvZrVOgxz/ytFcb0wrVCRaMiwudrl4Xg9MqVxuLDYkM602lPVhRmqBCTVXyOao/+QWASxYdSjOKIg2v+Z6fu8HWqe12AaT0uMb2WeXtgub33MyF80EXDWBo8qKxtsp6DJW5PbfFmRkXo8zRBkC922BMUcYjr71FDN0igB7/yGd8i1ZtbFGLp0cVh14cB5lKOYEhKXIr5Xy0dGSNobbwgFiqIh6miogZCjE52zIGPPLad91cQzm7FTHQ4x95ujRLCXyGEvv4j9L5cgmshUCaov6773lp2FP13Esc1Ilw4lDQ4j6aQc+y9CaoJEdCVRjkevqL/Ot/9XdP2TLb7eYVKLktdN3HRewuDRdFSi4GlxklyPXFtDpXd3nbEvq0zZQj+B31WcGXUffKSRsHQ+BIiBQIToFyR2IYHn7Nz95Qu2W7YYBc0NMOTaoc35XPzqxZmPMpBvf19CMo42TdaW2NlxmtkuG79N61laOjtGhZYkq5e+iRm2ToJgGKIXPdlp0AxbpjZZinbxQaZ24CPn4F7cpMOhpz2vS4oKeSJWv+vAQrEAfOhZZclkJpXWQAHvrOt99UI94YQEzP2vkdO/OWJklhD5bMMRc6axec7DivapNQceG6TuRryJF5SMi/kXdLS1gEOIAVaLDVao6uwQYCgFd/x1+9xtYzuxmAOvQgtGJo2CqgKUhdUE9MoRkuXBBEgVQ79GEH02aI+CFdMOeEqqwuAvBYDkD1pELaF+BOXjpYCoyiVXmxRNOrHn7btbfkTQD0+JNPU1M0jve6I3MYhViaX34B76J8Bz6spWZga25wZA4vEiGGzUJsgBRIFSXlkuCg1NP2YqnOy4fees2ted0APfbk0xQbbmmpqnUvdDjH9cQuWs1vyuQHgZpRTsz0zilMV2VNlMjR2MIWApsIkZKZI7NomuJrxcgUqePF0sqmV18rQ9f91WYfXa62DlxPF+Ww1n++en8f64BBBoEgzSizMQBSJgYrLhbJUDJN64JWIJfK7scVEAgkpaV4ML3DbYDkTMlvwwAdqhrS24ChXK/LW4thKMNYQ1qdpB2WUhjG2TXZtSpQo9tF4WM8t9d7ZLErbrFzDn8uLsKCLF8r5r1qzbrmBLeV+dY4hVxyHQZZJaooOVOzS5YJjlarLlJr1ZgIADC9+meuoTWTXR9Ajz35NDl+/2p4sJZTUxR4bNGmY1nrfV20gh5fZ1j3FgdL0JOvgSsMzad51tLmvshNuTjaatbAKdfZcWEwhsbLn76WVr0ugB578il/Nq83Wj6gscPlu90xqxFEt0aJqn67b3a/RTXxFrVaEMO7wJGQ1cLhy6AxIELzD0VcTK+Izl5HrNTsKxlwZ3rLNbTsdQD0vg8/FaPm2iM4T0Fltzkyvpzh8Al99VqE4qhPxVDMqII20yEATlPyTsIUiAty85trK3NIT5AxRKmKoDI3ZpXA5mDAgFeOP3WiNlW7jiDaTl0+m+nkHgafXzecU6cyDZR3XU82gYWokKEE0nABszexMBiI8TJKPXp7GrT+9JYKi+hKy8alwHigUNrlCAbdzCEH6gMGGQDoRmMYBqFv1w5DsxLRvdPJob2zR7STK1CSHxP0ck6unftBrpoBTnjXYUOLo4c4WNiRn7DaRpTmWCcdordkOu3ilaF4sYEKtSKYoefCUCSsCoMslPYuTd3sK+785CmaVe20CvS+Jz5N/h7cJM5ttYKiyFg1yTGCHVm2gbruLD1D/n5PvdA0fpsI3GuJ6UWw2XwRRWxUgfI9I6lSSZtUdGMYIMj/qlgiQ9atPJkKgscdmuJjddJQRFkI1QIvf+VPfP7f/sN7b72d7MQujDzXUM4vPSfpXAdcVDRQcTvzHUCFQkePpmz0JLWY81zT9E0JCLRAMdMxG50sjvFyekkqvCxhcdnc3fjmXx/LyXNQuTBXSRnrqZAa/FCQRJrEHZVT2AlvKHv0iU9HL2L9avIlO1xSqISJFH1wak5mt46N0zcqK4AXmNL8yNLy3xo3gvGdYossIuP4IvHoLDnhCy6y2Wz0NrBwLxjdHcaTi1iRhe4y89/+WRa3uNYRFteZy/I7/+5jp2jlUwH06Ic+RTRUXaX6AtVFmF6hpwKoIkiAaXpGSglIbJATm81XG7cCNibr+wCtkUL7icidceQmFL67cJHN5i43cYaggRQ1vGNoCZvhtkMLLvxpiy/L8oXP/8rRG/qULsw6oubKSpTqoh/NhM5co4cAKsGQOrJp+oa0VnZGV/PXRNy323PpureV/ZR+Cai41xLxSLnskC9G8EUJwdU8W8suIiLjOKoLm6bLlHv37qasWMyPmdvhN+tAhqiHXFZrUt22RUknsZMo0Hs/+MmkKLX/at6Lc9GTn+oGDgZJ1QgYLi//WNiGef6/7lunmR1Kuu+GupM13Ins73WuvA/nBY/j1WIcx6AWm7sb57iCeOibU7UlahiJkHB1LQ37wu/86nHb+jQKpB1K7WAONhJkOlP3XYP8GCqtEHsYLi+/YSgBeLL56g8BQIru+Z6XmhSlyTNJbFL3ihVoKNc4XQeqMZYzyGDS58RjGAaReZ6LLN1Jc6bLKTX25u7GhdVOakJPbNjaEeO3qv95ZDu+Ar3ng5+IIU/4dl/jy36Dn6G60/3i13T5DBsTAK6u/lCJ1U4TP1nDvjzR+W6oi0BJb+h0b5z9LbXwkyoArTj6jmqSiCxyd7PpRcHrEc+ugdQiIssXv/DxIzb3kQF69y993F+55FuSGZuW/6qvjVadtcvLPx4EKaEzsN4ZQxKfyxII8d2rdstFL7ZLuBqQ8g6ImEjJ8c4Y2n6z2dQOiEMrq3XhetubVDvT3/3ilqdK7m5HdmGDG3OgKR12zcNCcJP2NtgyNAY0DLicvtFz8/8qR2eezA2lAWjczYOBBv3grhsUVzSwF9MKyTXRQI4bhhlcCB8nzTNlPzPPc4JgvDMOuQs5icgmx9rVgjzZznWTPrweBoRjc5CdOAbiafqnIgUcDYvy7OKdBkzTn7BxR+Dq6g+IHBhArEE0KAfhm8PE3vKRdDdwiS1lY8JWoyHlL64NdO2pMZTHoGncBN/aAyDzPIvInXFMxRNGdzd3I3ENcLaAdDo75rWw+KRmo8EHb+3JgVpf9QrT9CdR+vxXV1+br/6goFQF1eoH3RX7rHPGY6mu5A9h1bzxA21k7BY0TwmryO9lCF79ZBgpnud5nmednKZpWzW8ZqffvVW88MU/iiPZiS6mRvkpn0NdJLZUyZ+mb5qmP1Wuc2C++hp5NbTHinwUHlErsqbe0m1AzVCYaiAVJ+/tgNRpqnOeZ505TdM0TesUbrN7K727HQ2g9AMDQOM0WZMfXcCfQNPln4Ydyv89X/2fNGmNXhYaIkqtr6k6tWBxGFxlLB+0STu0/c5Zg//sNuuAIkVahKWou8xONgzAC174I7sWX7WTxECdPWkc/SCtw4Bp+jM0qPP7Gt24ZW1ouzggiofI+UscL6HQoDG54975oLiqaKChoCMEIvN8tSzLOI4ApmlaquD6Zu04CpR/F6dh96ac0/TNmp7nr8aKOk4QmamsRQUueHfUdxz1Zh7kLPaxrWsoUdGAHaRoxzU9/wVv3r+eYjf/dA61afqzKTHPX5rnL3dKheFkypc6cxcBsH7ZLTcOrvdn6Nh7ehKApJlsbXvKmqZvnaZvSdPz/Hvdihr15ubXAUMbKcx5tgTVECqrNm5tHuIQU3ufGtXstMy2gszQQVJ0JDsCQO/8hdW73aTZNgbANH2bztzM/5OKSaP1039hwx7yBBpoXiwPehGDV62b1NSwuMnS4Nbvws5g7icAcZleJ3+PGp/3vB/eY3G2YyhQcALbjhEjNE1/Tifn+X+gbjyxZFoo39YDhwg8PV6FdHFJFQZ6glJZstX20pvcZm2QOgS7Ac9WbU2GVjdmiyvY247owrb5C80qBEzTs3Rynv97CWJ0fqmqgkDhKSIEuli1uNsqjCW+Y1UYx9Ba9dptB/1OhXzX3BHKtfbbVaT8jHkza8Y0TbW07+dM79UOBegdj/19TYvf+jZO5XOcnq1Z8+a/JhioouB0HATObbHvWvIrSFHUKrtNUbj5dbW01s4uKCy7OayYvbObW3emRYcElS/bHdLnPPeHcIAdClDk3m9oOH1VAKbxOSUL8/xf0nznYMqEiOWhgYK7BN00hAn2fSg1lY+S492alNIdXd0iPx1V6EIZWnsVynkz6yTp0JpJM7mvHezCqoMVD7C0JvMUNvN/FmpLqNpoGbG8Wnic0iz924dJhsjxKZwknYqrubDGHgWlZYgs1XGCXB1XC7jF4oHlavwBp3ioqqfasmPzcxhAb3/0o2VL4vmacqG+wiYxjs8rZ89/KkuYEFglDhcf8USI+NaXRfgesJY22RYZUmUWbXnlwsp/3uO2friGdjUA3GQNqUEjSzrZfnqz8eNDfTKa1T/72W/qLrDNDlMg8Zi3NZ+0WjBNz0+lN/N/FCpYhIDbuSiQQlizsLTTlfwQOm4NJEplw3M50YMtcXfKvhY94ZDI6UdDeqKa8eGz2bX8wC/H+flsnDcpNU6TB7XduWtK4B52EEC1VNanrDEkMk4vtK6QSj8FxaVZcoG62X3okz/s1nIVIL5FcLFl20w5pEDbUEpYpsXgBWuUrZZAjx6WonSRPz6ElasJi/vD3lEpNdUh8cXWJve1g4Po+mC1HEGAfrP5D3bQqdka7dxu9kpgoubYXaUdNfIhEeHKfrNsmFQ7YgIU275xQPwBkwhGVUNYQFNuKvrQdGejL+Ix6UF5EEj7A/S2d/+ybkAzFPXnnIzTi1M7zJt/X3yHbzwvRqRPraDHk0RfbynjQKEzHwNqJshBbM7JtoriOPJv5mV1afbITUl2k1yJHTo9qvCihHBI/X8qOs/5Qv00TsEJtokpyWc96wd6Db1u+9/OkfYo36Un+cbi8lABQKAPMskX0dO2DrbL6cbQbHQbhgD6kBS9eCx8c4SUq8oi+fYJ/qIgbZ4m0gFUKLrujBxnqUiDbjGwNZPfYgBUBYV0OpUNKxsdT0GtxnbIn5B1UZvigv6T6wrHaU87wIWZQtDpCzr8dLDH8aVpat78rrZHOczeg8ia3FRa4gIhFR3ntvx3jbdb9KEsUpzKjNhu5Pk+mNPD4du+pscoMCL1UHv9aDvBPDnPc1qfXeKIQYVVa8tGxna1Q24ok/TMJaRNzHelg3OS4Ay0hZI1o2SFe64GKxls0ANeRCnrDquRPVCJD6lkVouI1ApEIFvDEzhU0LQoKFBBh1cu3MKmYWXLyumVD6YdVjfpKxG/b/zpdtneKnr8NoGy9rD9Fain23aQsmrLOL08HfDN/MVyzFSEKJQtlVaKVBsP8IRfR1pMaigyWjHbbpdbNIYUx02z+PgoygKlfGTE/vORMg3TZUpORNAOd6v5qU5dTuZ5TqlxGomNnhPU+vaxAxQobeyQN2zId3bmiChvUBKbnKZd0MJq4ckAWVz8bkm4dc8k0FbB25bL+D/x0ZC+deCilCJlgOneWU2UaUWL3GjLOTUJUVTJIwTRbv52nfCFypaEI0c1W8X3bnsq0Fve+ffKXptyUoPohso0vjLt22bz+boZ9KBvaT5pjRku8WuZLECLlahqqHpk9XrZf3ntcVGRLm3MUmYUC5VaUizKyYWNwnIMTbJ0GlY10WCfG+2OTRPclnC58i8A8Mxnft8eJOytQAIZipaI3bCcZSl4XqQuGj2AspiPgarzoHFbugZRpd9VHi7n7pgW91ZEByoKKkYeoC7MAXhDKq+Ci3Hb5+anE439l1BOLg53iJoUWuWdSoICR3pYpJimvVRoT4BEMNgzUEkIi0Ox7864M9PXUuFR81LHzgWazJE6sZ4SF26g7qwHEFHQerHweNY4AAKcAnlHI1oPaVtezsmYlqZdE9fYjbYX3U2qRIVNcbYmJFD39mEHjAOlVeqzHeHHcooIiWpFEB60m7ulOVAFy2n3Ls0vm5WNdOedohM5YvnoCJB3Z/RZyVdPgUgitD1RXJbJxVYXBqWwIAhirBQJZ6zjxWh19e5je8ZA4o+mnkP+1MQ05osy8+bfgJuh6yzKAVfrXC4VCnAWHnrm2WEEqO6M+ZvOmlvT2M6gVHr4BXHriRbda1Wy0PypRm182PFUbSM+SWmMx7IlKU9vFRrH0fMX3GKB253iu9rBCoSuCGHQM6k83KISnv64T7U6DXokPbmAnh816GrUmwkvaaGF6pAqA0kE09Hhu49bWS7ID6lQy3kVDXMgtv1XQQdew0pxWye5MGg9JMR1JTs3QsP2joEoZuW2090ePOtSjRmSdeeID4u9B4NABnGjl6EaOlSEkWJTQeQB8nRUrywbqBZ18mMKZDy1nFdhxDlBhsvrR9OFGb9CReEQhDskRM+e/OytQCLixcbpSibCP4mmsZGW0fiSsaOHrnZlghQoiSsKG1rWQ/JD77m9qPUcCeDMxstkpNIeV5FzcbqUZoa2z3kESfRfXoSERIh2Ro8xI0igEYK8+fdk+ypQ2arBOSG9sqFbKnZlw48CCrDmwYrI5N5edenUiHIlYi0iMUnoOG60HSuAdnBn69qjSkOz6I0anhjWzVbxqF1PkVZ10HY60F43BEybELClbUvuxfZXICD1pvnL6rUP0X2LG9ftsd/TNgyFMlgUZgpOJYUT+k4yREIQ6dnJIkNeuYyCIlb2Bl2EdMCxyE7wXvxXYKVNoTbUfrb/OBAN0XSkZIgNhzhfF47chdDHEpJi6CI7ypCtvVoRaXgBOnIk6l1WAHKIFM/CL5S2jQ6O2FGyyltuQ/NDpX5otdb2OmWlNVV21ryjy2FWqBp2YXsxdMhIdEk6AOhhF4KwG3Ut/VEfTkt6MrhYGM1gyco4kOm3uIlKewwkOEo8PXTs2+YoUe1hVrjZnfw4BTLmdK2AVe/9jtgSvpKSAxY2ApEoVE26V9u/FwYgt5xbr7/xixRoKD2nrXX3AhrtuueuV+6DlVntqvx/Q368EjmCPChWeJtji+6MhSl+5s10AZB5rdLMrh4GUSkEgaK4gyope0e1OI+2px3mwmoewrWtyoVVD+QP9a73vNJ7ISkxBHNizfoQN6GFDnYBqObJTfWcV9CeoEy6sBdsdp/UzIoWO69CoVbP9aiMUcuteLR7tmO4sGRVGCRVo5WC4Tce9AA1Qx+hB0nZBGenusNzzPzh0KNaEhU69kktx5Dk5vLUKCg1QiorFSjU6mjJj5jKgKsxJTMc9Tg7v1h2hmSM9g9csylU7yRctwNdWLLakQH5JmmRRnlsCZzrPBEZSm9deOyn3Pe4dgLROVlIsbcKIWpOpxIElvFQ2q3n0th5KVgVVcINT/KjH5RvukPglQUJNz2CtnVUP1XCGraHHeDCknUDG+pgVwBt6bEL6RndMp9y0pUMC6eVp2ZFfGTKCekxUnQyItos3NSWdp/eDVVgkNPx0mRUVcuaj9GWVpAMQadAznmVtjDig7cq9VhOqWQvgva9pdXOBvEHw9lms0lzpnFszS/WuGJafSt58UUX/wsE+p1C9+Ll/M1n9p2xHTapssrl5Ny1oxHUiz2OuKNKhVVp6ICzAtVVqRZCxvKshXnemMwRnrb+ff0XDnJhrbt58txQMlwYi3W1AmedZ5dOJf/Ml9DPfclQbqPtbGfzv5xtRXWC9hRdcrpDalQ7M+9w1rlby6HGZd3SWebwSFhMfHLBsucMoh5eojH4r07zbLG9L2WsCR7H02WX4s9XtO4U08qjU7IpIf9n3tP9XJMW1MOWP8yD6R7QX/Ro5ssiQAWiDgagxo4v2ziNVgJzToUMg4b8kNiY56JMdwRss3UGpUyM7tn2vpTRW5tlDyaPQBKO9W1UTEQHmi3iSVi5EeiAVWOT6BzVSWOmoOTfXcIo6gJErU8sQNu15deo6a3hmLugeE35IeVwawbVBreephNUWdrPie0ZA336Y481jottqx3B/KuzIuM4SbD+zWIiGqzweymnsczCsVH94gfe0V32FE7xrWb+p8HaG5bbsPHABoeHebSetd0ZHVSjw5Bqyw/LR6l3nMa03DzPtQIFp5Vm/q8v/cYeJBxyQ5kTG6CMBid3QjyLbShB3nBewtcqWvNKUAQSJGw5dVR2QA5MNya+k0ezhNMkanxQqgdGdYatzYo5UXva8sNr1f1U70T1aKY5rcLV2hFctQO+WFjtud996ON2SYRKX8yd1s1fRrb38FNq7qvKi3ueVLDFyY5b1v14W++G11BXZW0RaRYk7xFf4EkWG9OeUrf5Ha7YRS8ikuVHRMqDp8xPCVfCzkv2RejAW1oFiKM6jVvDeiKUs0K8nC5xWQhk6mP3AIn9iEFSB7s/Mm4iTXFIZMJDUVHWlHJ4m8GQcQL6b9FjANhHB7CwiHNSih5rD1ryI6VNSGlseRWbUolt0wEEHfJwBb8Rwfz96k6EVhSDkw158L//GCKVehyI53d/i1Qz6u8p+rCoudmNYMgyGodmd3cmFLKowvtFjDUYceM0ppVv9DnAJmyOTqdA+1JwyONdBDYYFG/pqDdIRJBUhWEXjWl6l06LKDUvwa+PAvGGhrRGQw35offSUHqmW7Z9UJanp8sKMRO81WqOc3QROzuhoQtGEFnJjqRAB/3o7pt+7En/w6WoJkAZw+XllH5W5+rqKv/Gaf7xwKH8HhzsF3SHDIf9QW83ctz07wYC4OiBQ8j7sRqdlOoARHxogR3oYa+zZRy8+Rib9qTqqwq8Sj4rcUtZc1W/9+Xf3I+Bg34vTCK2W+5TlSXfeDqOd67mK+1N1fXaY6NYhPwFMF00gVBhRBtXCVDgpsIno0MsiZHhJKcGCj166PzXRbtFozyFWr3LS/s2jZPI4qIfYT/o5AckSwd4sOMB1L4rw5XGZrO5vLxMU4vYl7hQvl4RvvKll+ILSaIDhkP4MsbqOGKZIjHKW97BSNEp2lN5LzAF8MkajNCmXQ62uLOyU+zCYlUQjX64KiWSwnOAsva1w57SWp82S+e0KpKZpXUpXfr1S6f+CZlOd4PId8YRrfjiA3Cu0KJpulbrNztO9L1Pk55uac9Ka157Ba7hJclP+q1ncl4+YHJEevmRfQMgHBgDAXjjmz8UfpyUf8RUwyDAzb+8nFLG1TzrjzT33rNz4p9LtejH/rsWDo9OSokkyxHNMbVN2VstPJrloEE8q3r0VLnoQ9nqAPqcKvRxi8SBsioA+tJXPrc3AIf+Zqpw6/DT61whhHBHissYx3G+unJ9rrhcCX/E7ka0R+ulleZ1lsjaXKnfGGWF0xKiaQn8eOcFkn/yZ8RBFas0dBouSf6o7eXKBvOLXGLWcsSFnPY05Yf2am87xm9lEMsNa/imZbPZ6FjMeOdOXX6xgRmqhC9sLc7dLJqVH7a5LLzmxY/vLLYGq3FlVLo6ZTkd4hBxky0vnz87ylSFPr0lEkbTOGlcM88bXtx/uDD8KNFPskNdGIDv++EP+C48ubDi0VyHvTi17MgAqC8DzKP5N04EJ8af0YIaWf8DpDpwasNTlii5ome1uPlMDPxkg56KmzprhxOSLw1Z6CPVKEBzhLaciV/+6m8d0vpH+cXCbReS6iPidcgdCwnSYTttgfPCYrLYZzuOXiQcOJ1VK5yUGHthufLHvh6kae3pjvT0tahTeVmAj9hm3sQyrGLwSx9PfnAUgELPyzu11oGmJtFOmYiMd6hftizt9mIQIkaBUPNs5M/4Rlh/ZXVboOryKke2m0WkGqG0a/gq9Cmv/NNgAgjmzUxYuK67RTrWI4vrPrD1j+DCAHzvD/6i+S3nq1D5Mjcz/U2Xk7qvmX1Z3kZLQJ1V5xfh3d2Q8Rwr4TKcE3OJbjSt7il7rPLp3JYfwHMBTACohU5vVqvPVfKd53KFw4BEo6pFlq989bcPbPpDe2HJxIEs9ODCnGH3qIq1sZbabDYJIxGM4zinQWop19zFXS8rXToB0LgdqH1GSem55M0FhUU+HpL2X4scMDQeoICTi4zqaJiW2urOlJ6MTr2Aq8yNHIZ1HMWFnQKgMM/fbU83raYcHX3e3N1Ml5cQjOOdAcN8NVv/Xy+higCD8UkY9baMN4RzuhoUYAphNH8KKZNPt0SpCdCq8HgsxmlE6ffNm43zVsH5NXJ8Xtmhw+04LgzAG974fu16oenLXBeM3v2o4eV0iTI9z3PLk8GPJu5k/W5YyTD5aTgxRse8mX14UVoFqKZnFZ1c4xa3JVXPo0rWk1/5/UP9F46lQFARElTOC3E6lnGXTu9uNgMwXU6QYRxHIPXwkV0aSJMArKqPrpI78yBozLOJ0dT0XCB0IjdOeLxDYwQ6AHXoyTqC0NtqomNLcKr4L++0LHkkO5oCAfjz3/8L4boFvCg1I+hyM0e8dDFdXvIA0HyVnjnKgbSl/AdcxMNJcSlpJlrq46HyE054WgDVELV5sllRdZr0VMOYnL+SuYjgSPKDIyoQYHdrVDMqHSoxTZqTIyKh+zeAzd27wzBM05SuYox3xnme7Qs90MsjgP5IT+O8cv2xwBGxE7jRmdUfYYIGN/5jG0BV86NJD6MTAp2GNXP9ivdp3Y4dU4EAvP57H+c+O7wSAajEp/EHOE2apoljnvlqjo5rxYtFFRJHlA+FaMrDpIwEvyZuZmkmymbngV3oEXSEB1XJbCujUPXoVhIt4Fjyg+MqEJqRUKvn1bx06pYjadpsNgCm6TItPd4ZAcxXV+DCWzcMVY/Mx8+88d2/6NeIFE+Rn8UZPYAg1RMEFJ1SrQ9odLmmjmWJgnudwE4AUJueCiMuIHrXs4THj0kZDNps7ubLZwCA8c4doFxEW98kOHTKVLM7Zqyg0xVDRMdzw8JTA2TT4EYfxzHkqM8idLqm7qzBV83bse3ILgzA697wKPzgs/mt1j0/wXsV56XODI0R6AH6e44pc55neMemshI2j+mJAXQlQOigQ5Kzwg27rTZAxVvlyRAm94IcWQFq9RJs2ukj+i+cAiAA3/OGR6vIJ/a5eu+MTp3IG10mPUYA0tBRy6T51qYHnpsIUfBqGZm28HD0rMlxnIIuzFX//J5CZDenzdCS9uu49ODoLiyZsCMTG7lxOe49PTtcn8UqZbgoJ+yOepQMDBBs7m5SjpI0jmNKZJJcEB16ZJzhuNGwKJDTCokqdrzwsPJwiMOSU7PSpKcT/kTHFdxZeR25idVOokAAXvv696DVA0P4Bg+KU3JjQK3h53gra8nzVmsSYD/fVxODOoiOwtOLphv81MIzjSOxlTNnd/cFAiwaUVWZVXIlS5wUpf06uvzgRAqEujsW+lwWO/PTW6hcibWFnyYFS+dqyo8mau2py4ZCUsIkddxo5fZTSF18zK8pEP49JBMu5Uvp7Lk0o4Q4IbqOUe890bMWYNPKT2enUiAA3/W6d4evC3ZjZxfstCIfvgzmh6JpV/wkHTeWJXdADZoMy7yZfRDUwkjS0+Nq7YFyozM0uNF5Jjnq8FYBQvjsodSlKO/rKeQHJwUIwHe97udjnNwJoLvwmLx4D7b1GlhtBZfME9FTd+ebYXRDdcDoQETmeUOIMDUVQOLjpXV6ggq1I+Wge6K7eCJ6cDoXlkw4ms5ZdQSt7xQtUwL6IwfuyxgSqOpvBP0DQAq9m/ToD60bXE3PNW82AR0XR6MOhhiVXQFyzAQhQiiIVC1a9JzUTqtAAB557c/tEEE33oCmAIX+vO1Ia+XiPiijSU+Hm04U1ADLEgSLtrjhAcLA49QECI15PGtpuzPd6dPJD64BIACPfPe7yvCPv1m1JgmRIe2Npbe6G+Y/nUl7gonBSifMExOnt2hPSdhgkXNHjShojR63vCtimd6p6e6dlB6c2oUlW9LjNW2sR9zlDEH83mB4mibgvxUP6qxpHWtBNGd5XTdorF9fmh8tbPKbcmCAFGL8J+HTByhQ1AIIDh9EevzEfs20n12HAgH4jte8ox9BV4PQpj+N/zq5g6UQmKESN2kgRSdmb135cdpjn8xKiHWwBSAX/eiHp6vptlJNaqeWH1wbQAAefs076l5XJImQgkES0znpPtCCSfwb5XfoAcdF0YGhDQ0cOhUzHigRX4YyXYGKnh5LN0oPrhMgAA8/8rMNdAA0GaJEDJ23Bc9sUdA5BJL4H/yWZdlfHUcHdDocGUshLGIuGgB5P9Wlp6w72/XQg2sGCMBD3/n2MABUk+QmWGACORU7mtGLf9zcih44XChRGKGkfw/hEE84hxXJUYAaKtQB6FbRg+sJotnS3qIE1SXt4mbArqSKxdtCz0dEiWgcUZXYdFJMUExXGDkJqmBytAQh2gYQAQMJRZoAsUh16blmu24FAvCqh9/m7qK3GJr77M1Amj4armuHbljQoLoLFrlpyg8lXWDk0Gl7Mw8JlakRqb1Vw4HV9Fyn/OBGAAJw+dDbHDOt+AernbDqo28xiFbvVCa1QJQgF007DWr+xaiaSIpOjfioAQr/ASBX+obpwU0BBODyobemDQgIte7kCB0x94FVhKSecjxFegBrkpCooukuOkF7LNCpmImKtAYQ+S7ikHfv+unBDQIEYHr1z4AHf2pwhtBrb34ZY5ehIGGUKgfG9HBGlxt0o+mATp8bFqem26oCaqdGfo9wQ/TgZgECML7qp+tL8FF8mJChFfwg6JHpS22MCzr0ECaOmeZfMxCqtKfFDRcIIIku1AYo7NRN0YMbBwjAncu33BtDsT+/qwn95xyedJwALXLQE55mYFRpT4ObKijqAWRe7jbRg9sAEIA701uA0PkKo4f1bWQhsl4zdlYlq46FOEKSmCBWykT/j4khNlxoXQNUMeOjayvCdrP04JYAlOyV409hgL9ro2IINTFditqeTJpv2+lBGyMDonJm3nlVBLWEB0QQx0XKpdmNo5PsFgEE4BV3ftI5qOpG+nu7ihEsdL2wRg8MlJzlJiVkr6KD6LwiNyCATHUcS7ehw9W02wUQgJe/8ie6DKHVF7P8ytpBdNt35UkvNqi40cCp8lntHllLe1rcsKuqAAq7cHvowS0ECMDLXvFX4mWwwMxeYXRgpc6xpopOC4Gbrjfr+TWWHGwDyOtT2ItbRQ9uJ0DJXvbyv7zGUM7dTlLNTc7ntmm4Lsal8mPNMAgtdGrt8XAE4bHeFm6v22K7vQABeOnLfhyrUVBtaWYLGLJwXtddMDjVidz0MOqGRF3tidw4B+bsdtKDWw5Qspe89Mc9Q9iKUdvULfkcHxVFn9WIixqo1LmxR+8lJ5SJAPFW31p0kt0HAAF48Uv+EoAGRmo9nrzUSMw3b5UnqYSXmxYxcMB05GcNIJWo+0541O4PgJK96MU/llM8PBSSDSstblM5FWZY81Wi0+EGDWh2Q8fpEwfkxW4/OsnuJ4CSvfBFP2oTkaRoXmBcdoiDmvRw0RVuekNCDg7n0e5jnxXs/gMIwAte+CMHLF11y7zjgknWOkFoYdQaFnJ5rtj96LOC3ZcAqT3/BW/euWwYQUx50YmB6EFNkLu2sSY8aKATtMdp4H3Hjdr9DVCy5z3/L3bnxQ47p4ieihxatIqDPDdauh0MVarDNeJ+RifZgwBQsuc+94dW5tboYDd6TLn8UGIDo5bneoDRSfbgAKT2nOe8KSVWxAe1/jBUARrChUvX8LT/PDoPBjdqDyBAat/+7T9IU8JJ8fmr9Kxxgx5GlSY9YNyoPcgAqT3rWW/MqQodytl+PQMdbjp/wPF+kuLW2tcFQGzPfOb3w5GSbO16BhqRD+BIcWJz4M/Y3l/2dQdQbd/6LX8hJWLPrDegyNxAvvTlz13v9t4uOwN0toPsGD/7fbavYzsDdLaD7AzQ2Q6yM0BnO8jOAJ3tIDsDdLaD7AzQ2Q6yM0BnO8jOAJ3tIDsDdLaD7AzQ2Q6yM0BnO8jOAJ3tIDsDdLaD7AzQ2Q6yM0BnO8j+P+c+NAWm44ICAAAAAElFTkSuQmCC
-MYAI_ICON_EOF
+MYAI_BINARY_EOF
 mkdir -p "$(dirname app/src/main/res/values/styles.xml)"
 cat > app/src/main/res/values/styles.xml <<'MYAI_SOURCE_EOF'
 <resources>
- <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-  <item name="android:fontFamily">sans</item><item name="android:colorAccent">#4166BD</item>
-  <item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">#F2F6FC</item><item name="android:navigationBarColor">#F2F6FC</item><item name="android:windowBackground">#F2F6FC</item>
+ <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+  <item name="android:fontFamily">sans</item><item name="android:colorAccent">#B7D5C6</item>
+  <item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">#202224</item><item name="android:navigationBarColor">#202224</item><item name="android:windowBackground">#202224</item>
  </style>
 </resources>
 MYAI_SOURCE_EOF
