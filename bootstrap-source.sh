@@ -46,8 +46,8 @@ Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname README.md)"
 cat > README.md <<'MYAI_SOURCE_EOF'
-# MyAI 0.9 soft charcoal
-This release retains application ID com.everth.myai, versionCode 9, and the permanent signing certificate established in v0.8.0. It updates the launcher and floating window to warm graphite with muted sage controls, without changing existing local storage or preferences. The permanent signing key is excluded from this source. The web chat theme is managed through the existing Cloudflare Pages deployment; users can select Soft charcoal under Settings > Appearance. Install only the verified release from the official personal GitHub repository, or use the native updater. Physical device testing remains pending.
+# MyAI 0.10 native charcoal chat
+Retains application ID com.everth.myai, versionCode 10, and permanent signing certificate. The trusted MyAI web view applies bundled charcoal CSS after each page load, including chat content, message composer, modal screens and controls. Explicit light preferences remain available. No URL, history storage keys, update mechanism, or permissions change. Real device testing remains pending.
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
@@ -59,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.9.0'
+        versionCode 10
+        versionName '0.10.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -87,6 +87,45 @@ cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
     </service>
   </application>
 </manifest>
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/assets/overlay-charcoal.css)"
+cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
+/* MyAI charcoal: warm graphite, soft white, muted sage accents. */
+:root:not([data-theme="light"]){
+ color-scheme:dark;background:#202224;color:#e8e9e7;
+ --line:#3b3f41;--panel:#292c2e;--accent:#b7d5c6;
+}
+:root:not([data-theme="light"]) .app{background:radial-gradient(ellipse at 50% 18%,#292d30 0,transparent 55%)}
+:root:not([data-theme="light"]) button{background:#303436;border-color:var(--line);color:#e8e9e7}
+:root:not([data-theme="light"]) .iconbtn,:root:not([data-theme="light"]) .minor{background:transparent}
+:root:not([data-theme="light"]) :is(.brand small,.status,footer small,.msg-label,.profile-choice small,.connector-status small){color:#b6bdbb}
+:root:not([data-theme="light"]) :is(p,.skill-card small,.result-row small,.privacy-note){color:#bfc5c3}
+:root:not([data-theme="light"]) .orb{background:radial-gradient(circle at 33% 28%,#e6f1e9,#b1c8be 26%,#678c81 53%,#354844 85%);box-shadow:0 0 38px #a1cbba30,inset 0 0 9px #d3e7dd80}
+:root:not([data-theme="light"]) .orb i{border-color:#e2ede488}
+:root:not([data-theme="light"]) .dot{background:#9ec9ae}
+:root:not([data-theme="light"]) .dot.off{background:#dfbd91}
+:root:not([data-theme="light"]) :is(.suggestions button,.workspace-nav button,.skill-card,.profile-choice,.result-row){background:#2b2f31;color:#e5e8e5}
+:root:not([data-theme="light"]) .workspace-nav span,
+:root:not([data-theme="light"]) :is(a,.sources a){color:#b7d5c6}
+:root:not([data-theme="light"]) .msg-content{background:#2b2e30;color:#e8e9e7;border:1px solid #383d3f}
+:root:not([data-theme="light"]) .user .msg-content{background:#394a45;color:#f0f3f0;border-color:#52675e}
+:root:not([data-theme="light"]) .actions button{color:#b6bdbb;background:transparent}
+:root:not([data-theme="light"]) .modes button{background:#292d2f;color:#d2d6d3}
+:root:not([data-theme="light"]) :is(.modes .active,.primary,#send,.connector-tabs .selected){background:#b7d5c6;color:#23342c;border-color:#b7d5c6}
+:root:not([data-theme="light"]) #form{background:#2a2e30;border-color:#4b5351}
+:root:not([data-theme="light"]) #bubble{background:#35423d;border-color:#90ac9e;box-shadow:0 5px 18px #12141488}
+:root:not([data-theme="light"]) dialog{background:#292c2e;border-color:#4c5351;color:#e8e9e7;box-shadow:0 12px 50px #11141488}
+:root:not([data-theme="light"]) dialog::backdrop{background:#17191bba}
+:root:not([data-theme="light"]) label{color:#d6dad7}
+:root:not([data-theme="light"]) :is(input:not([type=checkbox]),select,#quickText,.settings-body textarea,#itemContent,#privateOutput,#backupText){background:#232628;border-color:#4d5552;color:#e8e9e7}
+:root:not([data-theme="light"]) :is(input[type=checkbox],progress){accent-color:#b7d5c6}
+:root:not([data-theme="light"]) :is(.danger,.remove-skill){color:#efb5b7}
+:root:not([data-theme="light"]) :is(#local-status,#skillStatus,#docStatus,#workspaceStatus){color:#b7d5c6}
+:root:not([data-theme="light"]) .profile-choice.selected{border-color:#a9c7b9;box-shadow:inset 0 0 0 1px #a9c7b9}
+:root:not([data-theme="light"]) .install-button{background:#344740;color:#e9f2ec;border-color:#78998b}
+:root:not([data-theme="light"]) :is(button,a,input,textarea,select):focus-visible{outline:2px solid #b7d5c6;outline-offset:3px}
+#backupText{width:100%;margin-top:6px;border:1px solid var(--line);border-radius:12px;min-height:120px}
+@media (max-height:440px){.welcome{margin-top:12px}.orb{height:54px;width:54px;margin-bottom:12px}.suggestions{margin-top:12px}.suggestions button{min-height:40px}header{padding-block:5px}}
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleService.java)"
 cat > app/src/main/java/com/everth/aibubble/BubbleService.java <<'MYAI_SOURCE_EOF'
@@ -235,6 +274,21 @@ public final class BubbleService extends Service {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(38));lp.setMargins(dp(5),0,0,0);b.setLayoutParams(lp);
         return b;
     }
+    private String charcoalStyle(){
+        try(java.io.InputStream in=getAssets().open("overlay-charcoal.css");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] buffer=new byte[4096];int length;
+            while((length=in.read(buffer))!=-1)out.write(buffer,0,length);
+            return out.toString("UTF-8");
+        }catch(java.io.IOException e){return ":root{background:#202224;color:#e8e9e7}";}
+    }
+    private void applyCharcoal(WebView view){
+        String css=org.json.JSONObject.quote(charcoalStyle());
+        view.evaluateJavascript("(function(){var s=document.getElementById('myai-native-charcoal');"
+          +"if(!s){s=document.createElement('style');s.id='myai-native-charcoal';document.head.appendChild(s);}s.textContent="+css+";"
+          +"var preference='system';try{preference=JSON.parse(localStorage.getItem('everthPrefs')||'{}').theme||'system';}catch(e){}"
+          +"if(preference!=='light'){document.documentElement.dataset.theme='dark';var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content='#202224';}"
+          +"var option=document.querySelector('#theme option[value=dark]');if(option)option.textContent='Soft charcoal';})()",null);
+    }
     private void buildPanel(){
         panel=new FrameLayout(this){
             @Override public boolean dispatchKeyEvent(KeyEvent e){
@@ -263,7 +317,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.9");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.10");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -274,6 +328,7 @@ public final class BubbleService extends Service {
             }
             @Override public void onPageFinished(WebView w,String url){
                 if(!trusted(Uri.parse(url)))return;
+                applyCharcoal(w);
                 w.evaluateJavascript("(function(){if(document.getElementById('myai-overlay-style'))return;var s=document.createElement('style');s.id='myai-overlay-style';s.textContent='#bubble,#installApp,#footer-note{display:none!important}.app{padding:0 8px!important;height:100dvh!important}header{padding:5px 0!important}.brand img{width:32px!important;height:32px!important}.brand strong{font-size:16px!important}.brand small{display:none!important}.workspace-nav{gap:4px!important}.workspace-nav button{font-size:11px!important;padding:6px 5px!important}.status{padding:3px 0!important}footer{padding:5px 0!important}.modes{margin-bottom:4px!important}.modes button{padding:5px 8px!important;font-size:11px!important}.welcome{margin:10px auto!important}.orb{height:48px!important;width:48px!important;margin-bottom:10px!important}h1{font-size:23px!important}.suggestions{margin-top:12px!important}.suggestions button{min-height:38px!important;font-size:12px!important;padding:6px!important}';document.head.appendChild(s);})()",null);
             }
         });
