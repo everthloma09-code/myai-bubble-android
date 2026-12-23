@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.aibubble'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.6.0'
+        versionCode 7
+        versionName '0.7.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -112,6 +112,8 @@ public final class BubbleService extends Service {
     private FrameLayout panel;
     private WebView chat;
     private boolean panelOpen=false;
+    private int preferredX,preferredY,preferredWidth,preferredHeight,imeBottom=0;
+    private TextView resizeHandle;
     private WindowManager.LayoutParams panelParams;
     private AlertDialog jsDialog;
     private final String CHAT_HOST="everth-ai-bubble.pages.dev";
@@ -222,8 +224,11 @@ public final class BubbleService extends Service {
         panel.addView(layout,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(6),dp(8),dp(6));header.setBackgroundColor(0xff1c2941);
-        TextView title=new TextView(this);title.setText("MyAI • Quick chat");title.setTextSize(16);title.setTextColor(0xffe9efff);title.setTypeface(null,android.graphics.Typeface.BOLD);
-        header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView title=new TextView(this);title.setText("MyAI  ⋮⋮");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe9efff);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        header.addView(title,new LinearLayout.LayoutParams(0,-1,1f));
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        View.OnTouchListener move=geometryGesture(false);
+        header.setOnTouchListener(move);title.setOnTouchListener(move);
         header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
         header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
         layout.addView(header,new LinearLayout.LayoutParams(-1,dp(50)));
@@ -235,7 +240,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.6");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.7");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -267,35 +272,107 @@ public final class BubbleService extends Service {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String defaultValue,JsPromptResult result){result.cancel();return true;}
         });
         layout.addView(chat,new LinearLayout.LayoutParams(-1,0,1f));
+        LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        footer.setBackgroundColor(0xff1c2941);footer.setPadding(dp(8),0,dp(6),0);
+        resizeHandle=new TextView(this);resizeHandle.setText("Resize ↘");resizeHandle.setTextSize(14);resizeHandle.setTextColor(0xffdbe7ff);
+        resizeHandle.setGravity(Gravity.CENTER);resizeHandle.setBackground(background(0xff263d66,9));
+        resizeHandle.setContentDescription("Drag the bottom right handle to resize the chat; tap to reset size.");
+        resizeHandle.setClickable(true);resizeHandle.setOnClickListener(v->resetPanel());
+        resizeHandle.setOnTouchListener(geometryGesture(true));
+        footer.addView(resizeHandle,new LinearLayout.LayoutParams(dp(108),dp(38)));
+        layout.addView(footer,new LinearLayout.LayoutParams(-1,dp(44)));
         chat.loadUrl(MainActivity.URL);
     }
+    private int[] panelBounds(){
+        int[] a=availableSize();
+        // Keyboard avoidance is temporary. The original geometry stays in preferences.
+        return new int[]{a[0],Math.max(dp(120),a[1]-imeBottom)};
+    }
+    private int limit(int value,int low,int high){return Math.max(low,Math.min(high,value));}
+    private int minWidth(int max){return Math.min(dp(280),max);}
+    private int minHeight(int max){return Math.min(dp(340),max);}
+    private void readPanelGeometry(){
+        int[] screen=availableSize();
+        int w=Math.min(dp(420),Math.max(minWidth(screen[0]),screen[0]-dp(20)));
+        int h=Math.min(dp(620),Math.max(minHeight(screen[1]),(int)(screen[1]*.82)));
+        preferredWidth=prefs().getInt("panel_width",w);
+        preferredHeight=prefs().getInt("panel_height",h);
+        preferredX=prefs().getInt("panel_x",Math.max(0,(screen[0]-w)/2));
+        preferredY=prefs().getInt("panel_y",Math.max(0,(screen[1]-h)/2));
+    }
+    private void rememberPanel(){
+        prefs().edit().putInt("panel_width",preferredWidth).putInt("panel_height",preferredHeight)
+            .putInt("panel_x",preferredX).putInt("panel_y",preferredY).apply();
+    }
+    private void resetPanel(){
+        prefs().edit().remove("panel_width").remove("panel_height").remove("panel_x").remove("panel_y").apply();
+        readPanelGeometry();applyPanelGeometry();
+    }
     private void panelSize(){
-        int[] available=availableSize();
-        panelParams.width=Math.max(dp(220),Math.min(dp(420),available[0]-dp(20)));
-        panelParams.height=Math.max(dp(200),Math.min(dp(620),(int)(available[1]*.82)));
-        panelParams.gravity=Gravity.CENTER;
+        int[] size=panelBounds();
+        panelParams.width=limit(preferredWidth,minWidth(size[0]),size[0]);
+        panelParams.height=limit(preferredHeight,minHeight(size[1]),size[1]);
+        panelParams.x=limit(preferredX,0,size[0]-panelParams.width);
+        panelParams.y=limit(preferredY,0,size[1]-panelParams.height);
+        panelParams.gravity=Gravity.TOP|Gravity.LEFT;
+    }
+    private void applyPanelGeometry(){
+        if(!panelOpen||panelParams==null)return;
+        try{panelSize();manager.updateViewLayout(panel,panelParams);}catch(Exception ignored){}
+    }
+    private View.OnTouchListener geometryGesture(final boolean resize){
+        return new View.OnTouchListener(){
+            float startX,startY;int x,y,w,h;boolean moved;
+            @Override public boolean onTouch(View v,MotionEvent event){
+                if(!panelOpen)return false;
+                switch(event.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        startX=event.getRawX();startY=event.getRawY();
+                        x=panelParams.x;y=panelParams.y;w=panelParams.width;h=panelParams.height;moved=false;return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx=Math.round(event.getRawX()-startX),dy=Math.round(event.getRawY()-startY);
+                        if(Math.abs(dx)+Math.abs(dy)>dp(4))moved=true;
+                        if(moved){
+                            int[] screen=panelBounds();
+                            if(resize){
+                                // Anchor the upper left corner while moving the lower right handle.
+                                int maxW=Math.max(1,screen[0]-x),maxH=Math.max(1,screen[1]-y);
+                                preferredWidth=limit(w+dx,Math.min(dp(280),maxW),maxW);
+                                if(imeBottom==0)preferredHeight=limit(h+dy,Math.min(dp(340),maxH),maxH);
+                                preferredX=x;preferredY=y;
+                            }else{
+                                preferredX=limit(x+dx,0,Math.max(0,screen[0]-w));
+                                preferredY=limit(y+dy,0,Math.max(0,screen[1]-h));
+                            }
+                            applyPanelGeometry();
+                        }return true;
+                    case MotionEvent.ACTION_UP:
+                        if(moved)rememberPanel();else if(resize)v.performClick();return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        if(moved)rememberPanel();return true;
+                }return false;
+            }
+        };
     }
     private void showChat(){
         if(panelOpen||!Settings.canDrawOverlays(this))return;
         try{
             if(panel==null)buildPanel();
+            imeBottom=0;readPanelGeometry();
             panelParams=new WindowManager.LayoutParams(dp(320),dp(460),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,PixelFormat.TRANSLUCENT);
             panelParams.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN;
             panelSize();
-            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
             if(Build.VERSION.SDK_INT>=30)panel.setOnApplyWindowInsetsListener((v,insets)->{
                 int ime=insets.getInsets(WindowInsets.Type.ime()).bottom;
-                if(panelOpen){
-                    int[] size=availableSize();
-                    int desired=Math.max(dp(160),Math.min(dp(620),ime>0?size[1]-ime-dp(16):(int)(size[1]*.82)));
-                    if(panelParams.height!=desired){
-                        panel.post(()->{if(panelOpen&&panelParams.height!=desired){panelParams.height=desired;panelParams.gravity=ime>0?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER;panelParams.y=ime>0?dp(8):0;try{manager.updateViewLayout(panel,panelParams);}catch(Exception ignored){}}});
-                    }
+                if(imeBottom!=ime){
+                    imeBottom=ime;
+                    panel.post(()->{if(panelOpen)applyPanelGeometry();});
                 }
                 return insets;
             });
-            panel.requestFocus();
+            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
+            panel.requestApplyInsets();panel.requestFocus();
         }catch(Exception e){hideChat();Toast.makeText(this,"Unable to open floating chat. Try again.",Toast.LENGTH_LONG).show();}
     }
     private void hideChat(){
@@ -307,11 +384,11 @@ public final class BubbleService extends Service {
                 manager.removeView(panel);
             }catch(Exception ignored){}
         }
-        panelOpen=false;if(bubble!=null)bubble.setVisibility(View.VISIBLE);
+        panelOpen=false;imeBottom=0;if(bubble!=null)bubble.setVisibility(View.VISIBLE);
     }
     @Override public void onConfigurationChanged(Configuration configuration){
         super.onConfigurationChanged(configuration);
-        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){panelSize();manager.updateViewLayout(panel,panelParams);}}catch(Exception e){stopSelf();}
+        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){imeBottom=0;applyPanelGeometry();panel.requestApplyInsets();}}catch(Exception e){stopSelf();}
     }
     @Override public void onDestroy(){
         running=false;hideChat();
@@ -431,7 +508,7 @@ public final class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){refreshBubble();}
         });
         stack.addView(button("Reset bubble position",false,()->{prefs.edit().remove("x").remove("y").apply();refreshBubble();}));
-        stack.addView(text("Drag to move • Tap to open floating chat • Stop anytime from the notification or this screen.",14,0xff50627e));
+        stack.addView(text("Drag the bubble to move • Tap to open chat • Drag the chat header to move it • Drag the Resize handle to adjust its size • Tap Resize to reset the window.",14,0xff50627e));
         stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xff50627e));
         setContentView(scroll);updateStatus();
     }
