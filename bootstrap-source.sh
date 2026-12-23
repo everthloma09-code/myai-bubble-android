@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.aibubble'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.5.0'
+        versionCode 6
+        versionName '0.6.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -66,11 +66,12 @@ MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
 cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-  <application android:allowBackup="false" android:label="MyAI Bubble" android:icon="@drawable/orb" android:theme="@style/AppTheme">
+  <application android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:label="MyAI Bubble" android:icon="@drawable/orb" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
@@ -93,6 +94,13 @@ import android.os.Build;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Button;
+import android.webkit.*;
+import android.net.Uri;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 public final class BubbleService extends Service {
@@ -101,11 +109,17 @@ public final class BubbleService extends Service {
     private WindowManager manager;
     private ImageView bubble;
     private WindowManager.LayoutParams params;
+    private FrameLayout panel;
+    private WebView chat;
+    private boolean panelOpen=false;
+    private WindowManager.LayoutParams panelParams;
+    private AlertDialog jsDialog;
+    private final String CHAT_HOST="everth-ai-bubble.pages.dev";
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public IBinder onBind(Intent i){return null;}
     private SharedPreferences prefs(){return getSharedPreferences(MainActivity.PREFS,MODE_PRIVATE);}
     private int size(){return dp(Math.max(48,Math.min(96,prefs().getInt("size",MainActivity.DEFAULT_SIZE))));}
-    private void clamp(){
+    private int[] availableSize(){
         int w,h;
         if(Build.VERSION.SDK_INT>=30){
             WindowMetrics m=manager.getCurrentWindowMetrics();
@@ -116,6 +130,10 @@ public final class BubbleService extends Service {
             android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();manager.getDefaultDisplay().getMetrics(metrics);
             w=metrics.widthPixels;h=metrics.heightPixels;
         }
+        return new int[]{Math.max(w,dp(220)),Math.max(h,dp(220))};
+    }
+    private void clamp(){
+        int[] bounds=availableSize();int w=bounds[0],h=bounds[1];
         params.x=Math.max(0,Math.min(Math.max(0,w-params.width),params.x));
         params.y=Math.max(0,Math.min(Math.max(0,h-params.height),params.y));
     }
@@ -139,7 +157,7 @@ public final class BubbleService extends Service {
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),piFlags);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BubbleService.class).setAction("STOP"),piFlags);
         Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("MyAI bubble is active").setContentText("Tap the bubble to open MyAI.")
+            .setContentTitle("MyAI bubble is active").setContentText("Tap the bubble to chat over your apps.")
             .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop bubble",stop).build()).build();
         try{
             if(Build.VERSION.SDK_INT>=34)startForeground(10,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(10,n);
@@ -172,20 +190,133 @@ public final class BubbleService extends Service {
                     }return false;
                 }
             });
-            bubble.setOnClickListener(view->{
-                try{Intent i=MainActivity.assistantIntent();i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);}
-                catch(Exception e){Toast.makeText(this,"Open MyAI from the launcher.",Toast.LENGTH_SHORT).show();}
-            });
+            bubble.setOnClickListener(view->showChat());
             manager.addView(bubble,params);running=true;
         }catch(Exception e){Toast.makeText(this,"Android could not show the floating bubble.",Toast.LENGTH_LONG).show();stopSelf();}
         return START_NOT_STICKY;
     }
+    private boolean trusted(Uri uri){
+        return uri!=null&&"https".equalsIgnoreCase(uri.getScheme())&&CHAT_HOST.equalsIgnoreCase(uri.getHost())&&(uri.getPort()==-1||uri.getPort()==443)&&uri.getUserInfo()==null;
+    }
+    private android.graphics.drawable.GradientDrawable background(int color,int radius){
+        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(radius));return d;
+    }
+    private Button headerButton(String label,String description,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setContentDescription(description);
+        b.setAllCaps(false);b.setTextSize(17);b.setMinWidth(dp(42));b.setMinimumWidth(dp(42));
+        b.setTextColor(0xffe6edff);b.setBackground(background(0xff263d66,10));
+        b.setPadding(dp(7),0,dp(7),0);b.setOnClickListener(v->action.run());
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(38));lp.setMargins(dp(5),0,0,0);b.setLayoutParams(lp);
+        return b;
+    }
+    private void buildPanel(){
+        panel=new FrameLayout(this){
+            @Override public boolean dispatchKeyEvent(KeyEvent e){
+                if(e.getKeyCode()==KeyEvent.KEYCODE_BACK&&e.getAction()==KeyEvent.ACTION_UP){hideChat();return true;}
+                return super.dispatchKeyEvent(e);
+            }
+        };
+        panel.setBackground(background(0xff101521,18));panel.setClipToOutline(true);panel.setElevation(dp(10));
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(layout,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(6),dp(8),dp(6));header.setBackgroundColor(0xff1c2941);
+        TextView title=new TextView(this);title.setText("MyAI • Quick chat");title.setTextSize(16);title.setTextColor(0xffe9efff);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
+        header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
+        layout.addView(header,new LinearLayout.LayoutParams(-1,dp(50)));
+        chat=new WebView(this);chat.setBackgroundColor(0xff101521);
+        WebSettings settings=chat.getSettings();
+        settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
+        settings.setSafeBrowsingEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.6");
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
+        chat.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
+                if(!request.isForMainFrame())return false;
+                if(trusted(request.getUrl()))return false;
+                if(request.hasGesture())Toast.makeText(BubbleService.this,"External pages and account sign in are available from the full MyAI app.",Toast.LENGTH_LONG).show();
+                return true;
+            }
+            @Override public void onPageFinished(WebView w,String url){
+                if(!trusted(Uri.parse(url)))return;
+                w.evaluateJavascript("(function(){if(document.getElementById('myai-overlay-style'))return;var s=document.createElement('style');s.id='myai-overlay-style';s.textContent='#bubble,#installApp,#footer-note{display:none!important}.app{padding:0 8px!important;height:100dvh!important}header{padding:5px 0!important}.brand img{width:32px!important;height:32px!important}.brand strong{font-size:16px!important}.brand small{display:none!important}.workspace-nav{gap:4px!important}.workspace-nav button{font-size:11px!important;padding:6px 5px!important}.status{padding:3px 0!important}footer{padding:5px 0!important}.modes{margin-bottom:4px!important}.modes button{padding:5px 8px!important;font-size:11px!important}.welcome{margin:10px auto!important}.orb{height:48px!important;width:48px!important;margin-bottom:10px!important}h1{font-size:23px!important}.suggestions{margin-top:12px!important}.suggestions button{min-height:38px!important;font-size:12px!important;padding:6px!important}';document.head.appendChild(s);})()",null);
+            }
+        });
+        chat.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
+            @Override public boolean onJsConfirm(WebView view,String url,String message,JsResult result){
+                if(!trusted(Uri.parse(url))||!panelOpen){result.cancel();return true;}
+                try{
+                    jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(BubbleService.this,android.R.style.Theme_Material_Dialog_Alert))
+                        .setTitle("MyAI").setMessage(message).setPositiveButton("Confirm",(d,x)->result.confirm())
+                        .setNegativeButton("Cancel",(d,x)->result.cancel()).setOnCancelListener(d->result.cancel()).create();
+                    jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);jsDialog.show();
+                }catch(Exception ex){result.cancel();}
+                return true;
+            }
+            @Override public boolean onJsAlert(WebView view,String url,String message,JsResult result){
+                Toast.makeText(BubbleService.this,message,Toast.LENGTH_SHORT).show();result.confirm();return true;
+            }
+            @Override public boolean onJsPrompt(WebView view,String url,String message,String defaultValue,JsPromptResult result){result.cancel();return true;}
+        });
+        layout.addView(chat,new LinearLayout.LayoutParams(-1,0,1f));
+        chat.loadUrl(MainActivity.URL);
+    }
+    private void panelSize(){
+        int[] available=availableSize();
+        panelParams.width=Math.max(dp(220),Math.min(dp(420),available[0]-dp(20)));
+        panelParams.height=Math.max(dp(200),Math.min(dp(620),(int)(available[1]*.82)));
+        panelParams.gravity=Gravity.CENTER;
+    }
+    private void showChat(){
+        if(panelOpen||!Settings.canDrawOverlays(this))return;
+        try{
+            if(panel==null)buildPanel();
+            panelParams=new WindowManager.LayoutParams(dp(320),dp(460),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,PixelFormat.TRANSLUCENT);
+            panelParams.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN;
+            panelSize();
+            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
+            if(Build.VERSION.SDK_INT>=30)panel.setOnApplyWindowInsetsListener((v,insets)->{
+                int ime=insets.getInsets(WindowInsets.Type.ime()).bottom;
+                if(panelOpen){
+                    int[] size=availableSize();
+                    int desired=Math.max(dp(160),Math.min(dp(620),ime>0?size[1]-ime-dp(16):(int)(size[1]*.82)));
+                    if(panelParams.height!=desired){
+                        panel.post(()->{if(panelOpen&&panelParams.height!=desired){panelParams.height=desired;panelParams.gravity=ime>0?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER;panelParams.y=ime>0?dp(8):0;try{manager.updateViewLayout(panel,panelParams);}catch(Exception ignored){}}});
+                    }
+                }
+                return insets;
+            });
+            panel.requestFocus();
+        }catch(Exception e){hideChat();Toast.makeText(this,"Unable to open floating chat. Try again.",Toast.LENGTH_LONG).show();}
+    }
+    private void hideChat(){
+        if(jsDialog!=null){try{jsDialog.cancel();}catch(Exception ignored){}jsDialog=null;}
+        if(panel!=null&&panelOpen){
+            try{
+                InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+                if(imm!=null)imm.hideSoftInputFromWindow(panel.getWindowToken(),0);
+                manager.removeView(panel);
+            }catch(Exception ignored){}
+        }
+        panelOpen=false;if(bubble!=null)bubble.setVisibility(View.VISIBLE);
+    }
     @Override public void onConfigurationChanged(Configuration configuration){
         super.onConfigurationChanged(configuration);
-        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);}catch(Exception e){stopSelf();}
+        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){panelSize();manager.updateViewLayout(panel,panelParams);}}catch(Exception e){stopSelf();}
     }
     @Override public void onDestroy(){
-        running=false;
+        running=false;hideChat();
+        if(chat!=null){try{chat.stopLoading();chat.destroy();}catch(Exception ignored){}chat=null;}
+        panel=null;
         if(bubble!=null&&manager!=null){try{manager.removeView(bubble);}catch(Exception ignored){}}
         bubble=null;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
     }
@@ -254,7 +385,7 @@ public final class MainActivity extends Activity {
         try{
             startForegroundService(new Intent(this,BubbleService.class));
             status.postDelayed(this::updateStatus,800);
-            Toast.makeText(this,"Drag the bubble or tap it to open MyAI.",Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,"Drag the bubble or tap it to chat over other apps.",Toast.LENGTH_SHORT).show();
         }catch(Exception e){Toast.makeText(this,"Android could not start the bubble. Check permissions and try again.",Toast.LENGTH_LONG).show();}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
@@ -283,7 +414,7 @@ public final class MainActivity extends Activity {
         stack.addView(text("Select MyAI Bubble in Android settings and allow display over other apps. Return here afterward.",14,0xff50627e));
         start=button("2. Start floating bubble",true,this::startBubble);stack.addView(start);
         stack.addView(button("Stop bubble",false,()->{stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
-        stack.addView(button("Open MyAI",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
+        stack.addView(button("Open full MyAI in browser",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
         stack.addView(text("Customize",20,0xff24344e));
         sizeLabel=text("",15,0xff33476b);stack.addView(sizeLabel);
         SeekBar size=new SeekBar(this);size.setMax(48);size.setProgress(Math.max(0,Math.min(48,prefs.getInt("size",DEFAULT_SIZE)-48)));stack.addView(size);
@@ -300,8 +431,8 @@ public final class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){refreshBubble();}
         });
         stack.addView(button("Reset bubble position",false,()->{prefs.edit().remove("x").remove("y").apply();refreshBubble();}));
-        stack.addView(text("Drag to move • Tap to open MyAI • Stop anytime from the notification or this screen.",14,0xff50627e));
-        stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. Your assistant opens in your browser. Some protected screens may hide overlays.",14,0xff50627e));
+        stack.addView(text("Drag to move • Tap to open floating chat • Stop anytime from the notification or this screen.",14,0xff50627e));
+        stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xff50627e));
         setContentView(scroll);updateStatus();
     }
     @Override protected void onResume(){super.onResume();updateStatus();}
