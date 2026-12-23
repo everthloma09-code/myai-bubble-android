@@ -43,14 +43,14 @@ jobs:
       - name: Verify APK signature and package
         run: |
           mkdir -p deliverables
-          cp app/build/outputs/apk/debug/app-debug.apk deliverables/MyAI_Bubble_v0.6.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliverables/MyAI_Bubble_v0.6.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliverables/MyAI_Bubble_v0.6.apk > deliverables/APKINFO.txt
+          cp app/build/outputs/apk/debug/app-debug.apk deliverables/MyAI_Bubble_v0.7.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliverables/MyAI_Bubble_v0.7.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliverables/MyAI_Bubble_v0.7.apk > deliverables/APKINFO.txt
           head -20 deliverables/APKINFO.txt
           cd deliverables
-          sha256sum MyAI_Bubble_v0.6.apk > SHA256SUMS.txt
+          sha256sum MyAI_Bubble_v0.7.apk > SHA256SUMS.txt
       - name: Package source for offline backup
-        run: zip -q -r deliverables/MyAI_Android_Source_v0.6.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.7.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: MyAI-Bubble-Android
@@ -60,4 +60,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.6.0 deliverables/MyAI_Bubble_v0.6.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/MyAI_Android_Source_v0.6.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.6.0" --notes "Free personal Android 8+ build. Tap the bubble to open an embedded floating chat without Chrome; collapse to return to the bubble. Browser history and settings are separate. External account sign-in and some browser features require full MyAI. Debug-signed APK: uninstall the older native companion if Android reports a conflicting signature. Physical device testing not yet completed."
+          gh release create v0.7.0 deliverables/MyAI_Bubble_v0.7.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/MyAI_Android_Source_v0.7.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.7.0" --notes "Free personal Android 8+ build. Tap the bubble to open an embedded floating chat without Chrome; drag the header to move, drag the Resize handle to resize, tap Resize to reset, and collapse to return to the bubble. Window geometry is remembered. Browser history and settings are separate. External account sign-in and some browser features require full MyAI. Debug-signed APK: uninstall the older native companion if Android reports a conflicting signature. Physical device testing not yet completed."
