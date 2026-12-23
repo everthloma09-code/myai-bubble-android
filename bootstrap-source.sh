@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Reconstruct the native Android project from the published reviewed source.
+# Reconstruct the reviewed Android source; signing credentials are intentionally excluded.
 mkdir -p "$(dirname BUILD_ANDROID.ps1)"
 cat > BUILD_ANDROID.ps1 <<'MYAI_SOURCE_EOF'
 # Optional Windows personal APK build after Android Studio/SDK Platform 35 are installed.
@@ -51,11 +51,11 @@ android {
     namespace 'com.everth.aibubble'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.everth.aibubble'
+        applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '0.7.0'
+        versionCode 8
+        versionName '0.8.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -67,14 +67,16 @@ mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
 cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-  <application android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:label="MyAI Bubble" android:icon="@drawable/orb" android:theme="@style/AppTheme">
+  <application android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:label="MyAI" android:icon="@drawable/orb" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
     <service android:name=".BubbleService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled draggable floating assistant launcher"/>
     </service>
@@ -116,6 +118,19 @@ public final class BubbleService extends Service {
     private TextView resizeHandle;
     private WindowManager.LayoutParams panelParams;
     private AlertDialog jsDialog;
+    private final android.os.Handler updateHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable checkForUpdate=new Runnable(){
+        @Override public void run(){
+            if(!running)return;
+            UpdateManager.check(BubbleService.this,(release,error)->{
+                if(running&&release!=null){
+                    NotificationManager nm=getSystemService(NotificationManager.class);
+                    nm.notify(10,notification("MyAI "+release.version+" available. Tap to update."));
+                }
+            });
+            updateHandler.postDelayed(this,6L*60*60*1000);
+        }
+    };
     private final String CHAT_HOST="everth-ai-bubble.pages.dev";
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public IBinder onBind(Intent i){return null;}
@@ -146,6 +161,14 @@ public final class BubbleService extends Service {
         bubble.setAlpha(Math.max(.4f,Math.min(1f,prefs().getInt("opacity",MainActivity.DEFAULT_OPACITY)/100f)));
         clamp();
     }
+    private Notification notification(String message){
+        int piFlags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),piFlags);
+        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BubbleService.class).setAction("STOP"),piFlags);
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("MyAI bubble is active").setContentText(message)
+            .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop bubble",stop).build()).build();
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent!=null&&"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
         if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
@@ -155,12 +178,7 @@ public final class BubbleService extends Service {
         }
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,"MyAI floating bubble",NotificationManager.IMPORTANCE_LOW));
-        int piFlags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),piFlags);
-        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BubbleService.class).setAction("STOP"),piFlags);
-        Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("MyAI bubble is active").setContentText("Tap the bubble to chat over your apps.")
-            .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop bubble",stop).build()).build();
+        Notification n=notification("Tap the bubble to chat over your apps.");
         try{
             if(Build.VERSION.SDK_INT>=34)startForeground(10,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(10,n);
             manager=getSystemService(WindowManager.class);
@@ -193,7 +211,7 @@ public final class BubbleService extends Service {
                 }
             });
             bubble.setOnClickListener(view->showChat());
-            manager.addView(bubble,params);running=true;
+            manager.addView(bubble,params);running=true;updateHandler.post(checkForUpdate);
         }catch(Exception e){Toast.makeText(this,"Android could not show the floating bubble.",Toast.LENGTH_LONG).show();stopSelf();}
         return START_NOT_STICKY;
     }
@@ -240,7 +258,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.7");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.8");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -391,7 +409,7 @@ public final class BubbleService extends Service {
         if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){imeBottom=0;applyPanelGeometry();panel.requestApplyInsets();}}catch(Exception e){stopSelf();}
     }
     @Override public void onDestroy(){
-        running=false;hideChat();
+        running=false;updateHandler.removeCallbacks(checkForUpdate);hideChat();
         if(chat!=null){try{chat.stopLoading();chat.destroy();}catch(Exception ignored){}chat=null;}
         panel=null;
         if(bubble!=null&&manager!=null){try{manager.removeView(bubble);}catch(Exception ignored){}}
@@ -424,7 +442,9 @@ public final class MainActivity extends Activity {
     static final int DEFAULT_SIZE=64, DEFAULT_OPACITY=100;
     private static final int NOTIFICATION_REQUEST=71;
     private TextView status, sizeLabel, opacityLabel;
-    private Button start;
+    private Button start, installUpdate;
+    private TextView updateStatus;
+    private UpdateManager.Release availableUpdate;
     private SharedPreferences prefs;
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     static Intent assistantIntent(){return new Intent(Intent.ACTION_VIEW,Uri.parse(URL));}
@@ -440,6 +460,39 @@ public final class MainActivity extends Activity {
         b.setBackground(rounded(primary?0xff4166bd:0xffe5ebf7,14));b.setTextColor(primary?Color.WHITE:0xff263d66);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));p.setMargins(0,dp(6),0,dp(6));
         b.setLayoutParams(p);b.setOnClickListener(v->action.run());return b;
+    }
+    private void checkUpdates(){
+        if(updateStatus==null)return;
+        updateStatus.setText("Checking GitHub for updates…");
+        UpdateManager.check(this,(release,error)->{
+            if(isFinishing()||isDestroyed())return;
+            availableUpdate=release;
+            installUpdate.setVisibility(release==null?View.GONE:View.VISIBLE);
+            updateStatus.setText(error!=null?"Could not check for updates. Try again.":release==null?"MyAI is up to date.":"New version "+release.version+" is available.");
+        });
+    }
+    private void installAvailableUpdate(){
+        if(availableUpdate==null)return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
+                Toast.makeText(this,"Allow installation from MyAI, then return and tap Install update.",Toast.LENGTH_LONG).show();}
+            catch(Exception e){Toast.makeText(this,"Allow installation from MyAI in Android settings.",Toast.LENGTH_LONG).show();}
+            return;
+        }
+        installUpdate.setEnabled(false);updateStatus.setText("Downloading and verifying update…");
+        UpdateManager.downloadAndVerify(this,availableUpdate,(file,error)->{
+            if(isFinishing()||isDestroyed())return;
+            installUpdate.setEnabled(true);
+            if(error!=null){updateStatus.setText(error);return;}
+            updateStatus.setText("Verified. Confirm the Android installation prompt.");
+            try{
+                Uri uri=Uri.parse("content://"+getPackageName()+".updates/update.apk");
+                Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                intent.setClipData(android.content.ClipData.newRawUri("MyAI update",uri));
+                startActivity(intent);
+            }catch(Exception e){updateStatus.setText("Android could not open the update installer.");}
+        });
     }
     private void updateStatus(){
         if(status==null)return;
@@ -480,7 +533,7 @@ public final class MainActivity extends Activity {
         });
         ImageView img=new ImageView(this);img.setImageResource(R.drawable.orb);
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(80),dp(80));ip.gravity=Gravity.CENTER;stack.addView(img,ip);
-        TextView title=text("MyAI Bubble",28,0xff24344e);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.CENTER);stack.addView(title);
+        TextView title=text("MyAI",28,0xff24344e);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.CENTER);stack.addView(title);
         TextView sub=text("Your assistant, wherever you work.",15,0xff50627e);sub.setGravity(Gravity.CENTER);stack.addView(sub);
         status=text("",15,0xff263d66);status.setGravity(Gravity.CENTER);status.setBackground(rounded(0xffdce6fb,12));stack.addView(status);
         stack.addView(text("Floating bubble",20,0xff24344e));
@@ -492,6 +545,11 @@ public final class MainActivity extends Activity {
         start=button("2. Start floating bubble",true,this::startBubble);stack.addView(start);
         stack.addView(button("Stop bubble",false,()->{stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
         stack.addView(button("Open full MyAI in browser",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
+        stack.addView(text("App updates",20,0xff24344e));
+        updateStatus=text("Checking for updates…",14,0xff50627e);stack.addView(updateStatus);
+        stack.addView(button("Check for updates",false,this::checkUpdates));
+        installUpdate=button("Install verified update",true,this::installAvailableUpdate);installUpdate.setVisibility(View.GONE);stack.addView(installUpdate);
+        stack.addView(text("MyAI checks the official personal GitHub release. Android asks before installing. Future updates use the same signing key and preserve app data.",14,0xff50627e));
         stack.addView(text("Customize",20,0xff24344e));
         sizeLabel=text("",15,0xff33476b);stack.addView(sizeLabel);
         SeekBar size=new SeekBar(this);size.setMax(48);size.setProgress(Math.max(0,Math.min(48,prefs.getInt("size",DEFAULT_SIZE)-48)));stack.addView(size);
@@ -510,9 +568,138 @@ public final class MainActivity extends Activity {
         stack.addView(button("Reset bubble position",false,()->{prefs.edit().remove("x").remove("y").apply();refreshBubble();}));
         stack.addView(text("Drag the bubble to move • Tap to open chat • Drag the chat header to move it • Drag the Resize handle to adjust its size • Tap Resize to reset the window.",14,0xff50627e));
         stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xff50627e));
-        setContentView(scroll);updateStatus();
+        setContentView(scroll);updateStatus();checkUpdates();
     }
     @Override protected void onResume(){super.onResume();updateStatus();}
+}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/UpdateFileProvider.java)"
+cat > app/src/main/java/com/everth/aibubble/UpdateFileProvider.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+
+import android.content.*;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import java.io.File;
+import java.io.FileNotFoundException;
+
+public final class UpdateFileProvider extends ContentProvider {
+    @Override public boolean onCreate(){return true;}
+    private File file(Uri uri)throws FileNotFoundException{
+        if(uri==null||!"/update.apk".equals(uri.getPath()))throw new FileNotFoundException();
+        File f=new File(getContext().getCacheDir(),"verified-updates/update.apk");
+        if(!f.isFile())throw new FileNotFoundException();return f;
+    }
+    @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException{
+        if(!"r".equals(mode))throw new FileNotFoundException();
+        return ParcelFileDescriptor.open(file(uri),ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+    @Override public String getType(Uri uri){return "/update.apk".equals(uri.getPath())?"application/vnd.android.package-archive":null;}
+    @Override public Cursor query(Uri uri,String[] projection,String selection,String[] selectionArgs,String sortOrder){
+        String[] cols=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
+        MatrixCursor cursor=new MatrixCursor(cols);
+        try{File f=file(uri);Object[] row=new Object[cols.length];for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))row[i]="MyAI-update.apk";else if(OpenableColumns.SIZE.equals(cols[i]))row[i]=f.length();}cursor.addRow(row);}catch(FileNotFoundException ignored){}
+        return cursor;
+    }
+    @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}
+    @Override public int delete(Uri uri,String selection,String[] args){throw new UnsupportedOperationException();}
+    @Override public int update(Uri uri,ContentValues values,String selection,String[] args){throw new UnsupportedOperationException();}
+}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/UpdateManager.java)"
+cat > app/src/main/java/com/everth/aibubble/UpdateManager.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import java.io.*;
+import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import org.json.*;
+
+final class UpdateManager {
+    private static final String REPO="https://github.com/everthloma09-code/myai-bubble-android/releases/download/";
+    private static final String API="https://api.github.com/repos/everthloma09-code/myai-bubble-android/releases/latest";
+    private static final Handler MAIN=new Handler(Looper.getMainLooper());
+    static final class Release {
+        final String version,url,digest;
+        Release(String v,String u,String d){version=v;url=u;digest=d;}
+    }
+    interface Done<T>{void result(T value,String error);}
+    private static HttpsURLConnection connect(String url)throws Exception{
+        HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
+        c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","MyAI-Android-Updater");
+        c.setInstanceFollowRedirects(true);
+        if(c.getResponseCode()!=200){c.disconnect();throw new IOException("Download unavailable");}
+        return c;
+    }
+    private static int compare(String a,String b){
+        String[] x=a.replaceFirst("^v","").split("\\."),y=b.replaceFirst("^v","").split("\\.");
+        for(int i=0;i<3;i++){int n=i<x.length?Integer.parseInt(x[i]):0,m=i<y.length?Integer.parseInt(y[i]):0;if(n!=m)return Integer.compare(n,m);}return 0;
+    }
+    static void check(Context context,Done<Release> done){new Thread(()->{
+        Release release=null;String error=null;
+        try{
+            String current=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;
+            HttpsURLConnection c=connect(API);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(InputStream in=c.getInputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>1000000)throw new IOException("Release metadata too large");out.write(buf,0,n);}}finally{c.disconnect();}
+            JSONObject j=new JSONObject(out.toString("UTF-8"));String tag=j.getString("tag_name");
+            if(tag.matches("v[0-9]+\\.[0-9]+\\.[0-9]+")&&compare(tag,current)>0&&!j.optBoolean("draft")&&!j.optBoolean("prerelease")){
+                JSONArray assets=j.getJSONArray("assets");
+                String[] p=tag.substring(1).split("\\.");
+                String name="MyAI_Bubble_v"+p[0]+"."+p[1]+(p[2].equals("0")?"":"."+p[2])+".apk";
+                for(int i=0;i<assets.length();i++){
+                    JSONObject a=assets.getJSONObject(i);
+                    String digest=a.optString("digest",""),url=a.optString("browser_download_url","");
+                    if(name.equals(a.optString("name"))&&url.equals(REPO+tag+"/"+name)&&digest.matches("sha256:[a-fA-F0-9]{64}")){
+                        release=new Release(tag.substring(1),url,digest.substring(7).toLowerCase(java.util.Locale.ROOT));break;
+                    }
+                }
+                if(release==null)throw new IOException("No verifiable update asset");
+            }
+        }catch(Exception e){error="Could not check for updates.";}
+        Release r=release;String err=error;MAIN.post(()->done.result(r,err));
+    },"myai-release-check").start();}
+    @SuppressWarnings("deprecation") private static Signature[] certs(PackageInfo p){
+        if(Build.VERSION.SDK_INT>=28)return p.signingInfo==null?null:p.signingInfo.getApkContentsSigners();
+        return p.signatures;
+    }
+    private static long version(PackageInfo p){return Build.VERSION.SDK_INT>=28?p.getLongVersionCode():p.versionCode;}
+    private static String hex(byte[] a){StringBuilder b=new StringBuilder();for(byte x:a)b.append(String.format(java.util.Locale.ROOT,"%02x",x&255));return b.toString();}
+    static void downloadAndVerify(Context context,Release release,Done<File> done){new Thread(()->{
+        File dir=new File(context.getCacheDir(),"verified-updates"),tmp=new File(dir,"download.tmp"),apk=new File(dir,"update.apk");
+        File result=null;String error=null;
+        try{
+            if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create update storage");
+            if(apk.exists()&&!apk.delete())throw new IOException("Cannot replace previous download");
+            MessageDigest md=MessageDigest.getInstance("SHA-256");
+            HttpsURLConnection c=connect(release.url);
+            try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(tmp)){
+                byte[] b=new byte[16384];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>20*1024*1024)throw new IOException("Update is unexpectedly large");out.write(b,0,n);md.update(b,0,n);}
+            }finally{c.disconnect();}
+            if(!hex(md.digest()).equals(release.digest))throw new SecurityException("Checksum mismatch");
+            // Android identifies archive format, package name, version and signing certificate before installer sees it.
+            if(!tmp.renameTo(apk))throw new IOException("Could not finish download");
+            PackageManager pm=context.getPackageManager();
+            int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+            PackageInfo installed=pm.getPackageInfo(context.getPackageName(),flags),candidate=pm.getPackageArchiveInfo(apk.getAbsolutePath(),flags);
+            if(candidate==null||!context.getPackageName().equals(candidate.packageName)||version(candidate)<=version(installed)
+               ||certs(installed)==null||!Arrays.equals(certs(installed),certs(candidate)))throw new SecurityException("Update package or signature mismatch");
+            result=apk;
+        }catch(Exception e){tmp.delete();apk.delete();error="Update rejected or unavailable. Your installed app and data were not changed.";}
+        File value=result;String err=error;MAIN.post(()->done.result(value,err));
+    },"myai-update-download").start();}
 }
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/res/drawable/orb.png)"
