@@ -46,8 +46,8 @@ Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname README.md)"
 cat > README.md <<'MYAI_SOURCE_EOF'
-# MyAI 0.13.0 graphite monogram
-Original charcoal medallion with a subtle metallic edge, a silver M glyph and a muted sage accent. Used for the draggable Android bubble, application launcher and main app. Retains version 0.12 secure credential persistence, compact chat layout, package name and permanent signing certificate. Real device testing remains pending.
+# MyAI 0.14.0 abstract graphite orb
+An original text-free charcoal orb with a thin graphite metallic rim, subtle luminous orbital ring and a muted sage core. No monogram or visible lettering. Retains credential persistence, compact chat layout, application ID and signing certificate. Real-device testing remains pending.
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
@@ -59,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 13
-        versionName '0.13.0'
+        versionCode 14
+        versionName '0.14.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -537,7 +537,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.13");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.14");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -1068,24 +1068,31 @@ cat > app/src/main/res/drawable/orb.xml <<'MYAI_SOURCE_EOF'
     <!-- Graphite ceramic medallion with a restrained metallic edge. -->
     <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="15" android:startY="6" android:endX="79" android:endY="95"
-                android:startColor="#737D7E" android:centerColor="#343C3F" android:endColor="#1A1E21" android:type="linear"/>
+            <gradient android:startX="14" android:startY="5" android:endX="83" android:endY="95"
+                android:startColor="#828B8E" android:centerColor="#343A3D" android:endColor="#181C1F" android:type="linear"/>
         </aapt:attr>
     </path>
     <path android:pathData="M48,3.8 A44.2,44.2 0,1 1,48 92.2 A44.2,44.2 0,1 1,48 3.8 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="15" android:startY="10" android:endX="84" android:endY="88"
-                android:startColor="#353C40" android:centerColor="#252B2F" android:endColor="#191D20" android:type="linear"/>
+            <gradient android:centerX="34" android:centerY="25" android:gradientRadius="72"
+                android:startColor="#42494D" android:centerColor="#252B2F" android:endColor="#181C1F" android:type="radial"/>
         </aapt:attr>
     </path>
-    <path android:pathData="M19,28 A35,35 0,0 1,75 24" android:fillColor="#00000000"
-        android:strokeColor="#778384" android:strokeAlpha="0.38" android:strokeWidth="1.4" android:strokeLineCap="round"/>
-    <!-- Original MyAI monogram: open geometric M, rounded terminals. -->
-    <path android:pathData="M27,62 L27,34 Q27,31 30,34 L48,54 L65,34 Q68,31 68,35 L68,62"
-        android:fillColor="#00000000" android:strokeColor="#E5EBE9" android:strokeWidth="6.2"
-        android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M48,69 A3.6,3.6 0,1 1,48 76.2 A3.6,3.6 0,1 1,48 69 Z"
-        android:fillColor="#A5C9B8"/>
+    <!-- A luminous orbital ring and abstract core; no letters, names or text. -->
+    <path android:pathData="M48,18 A30,30 0,1 1,48 78 A30,30 0,1 1,48 18 Z"
+        android:fillColor="#00000000" android:strokeColor="#687379" android:strokeAlpha="0.65" android:strokeWidth="1.6"/>
+    <path android:pathData="M22,44 A27,27 0,0 1,70 27" android:fillColor="#00000000"
+        android:strokeColor="#D4DEDA" android:strokeAlpha="0.85" android:strokeWidth="2.8" android:strokeLineCap="round"/>
+    <path android:pathData="M76,53 A28,28 0,0 1,27 70" android:fillColor="#00000000"
+        android:strokeColor="#91A8A0" android:strokeAlpha="0.65" android:strokeWidth="2.4" android:strokeLineCap="round"/>
+    <path android:pathData="M48,29 A19,19 0,1 1,48 67 A19,19 0,1 1,48 29 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:centerX="42" android:centerY="38" android:gradientRadius="34"
+                android:startColor="#AABCB8" android:centerColor="#4F6660" android:endColor="#252E30" android:type="radial"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48,29 A19,19 0,1 1,48 67 A19,19 0,1 1,48 29 Z"
+        android:fillColor="#00000000" android:strokeColor="#849B93" android:strokeAlpha="0.64" android:strokeWidth="0.8"/>
 </vector>
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/res/values/styles.xml)"
