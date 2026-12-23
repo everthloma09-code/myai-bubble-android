@@ -46,15 +46,9 @@ Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname README.md)"
 cat > README.md <<'MYAI_SOURCE_EOF'
-# MyAI 0.11.0 compact conversation
-Android overlay source. The app ID and permanent release signing configuration remain unchanged.
-The first launch resets only the floating panel dimensions to a nearly full-screen default.
-The toolbar includes Settings, Expand, Reload and Collapse. Settings contains the original
-Team, New chat, mode, Skills, Documents and Connectors controls. The original chat and
-composer remain in the floating window. The native charcoal stylesheet is retained.
-No API key, chat-history, or profile storage keys are changed. This release does not
-change Gemini model selection or quotas. Requires compilation and signing with the
-existing permanent certificate before Android installation. Real-device testing pending.
+# MyAI 0.12.0 secure credential persistence
+The floating Android chat stores remembered Gemini keys in AES-GCM encrypted app-private preferences using Android Keystore. The trusted main web document receives a per-page message channel, restores its session key, and migrates previously remembered browser keys. The user can opt out or clear the remembered key. No account secrets or chat history are included in the APK.
+Same Android app ID and permanent certificate. Device testing is pending. The source includes mock key lifecycle tests.
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
@@ -66,8 +60,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 11
-        versionName '0.11.0'
+        versionCode 12
+        versionName '0.12.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -133,6 +127,122 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 :root:not([data-theme="light"]) :is(button,a,input,textarea,select):focus-visible{outline:2px solid #b7d5c6;outline-offset:3px}
 #backupText{width:100%;margin-top:6px;border:1px solid var(--line);border-radius:12px;min-height:120px}
 @media (max-height:440px){.welcome{margin-top:12px}.orb{height:54px;width:54px;margin-bottom:12px}.suggestions{margin-top:12px}.suggestions button{min-height:40px}header{padding-block:5px}}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/assets/overlay-credentials.js)"
+cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
+(function () {
+  "use strict";
+  const keyInput=document.getElementById("key"), remember=document.getElementById("remember"),
+    save=document.getElementById("save"), settings=document.getElementById("settings"),
+    clear=document.getElementById("clear"), dialog=document.getElementById("prefs");
+  if (!keyInput || !remember || !save || !settings || !clear || !dialog ||
+      typeof save.onclick!=="function" || typeof settings.onclick!=="function") return false;
+  if (document.getElementById("myai-vault-status")) return false;
+  const originalSave=save.onclick, originalSettings=settings.onclick, originalClear=clear.onclick;
+  const label=remember.closest("label");
+  if(label) {
+    for(const n of [...label.childNodes]) if(n.nodeType===Node.TEXT_NODE) n.textContent="";
+    label.append(" Remember key securely on this phone");
+  }
+  const status=document.createElement("small");
+  status.id="myai-vault-status";status.setAttribute("role","status");
+  status.textContent="Connecting secure Android storage…";
+  (label||keyInput).after(status);
+  let port, serial=0, ready=false, saved=false, busy=false;
+  keyInput.readOnly=true;save.disabled=true;
+  const nonce="__MYAI_CHANNEL_NONCE__";
+  const pending=new Map();
+  function call(action,key) {
+    return new Promise((resolve,reject)=>{
+      if(!port){reject(Error("Secure storage unavailable"));return;}
+      const id=String(++serial);
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error("Secure storage timed out"));},5000);
+      pending.set(id,{resolve,reject,timer});
+      try{port.postMessage(JSON.stringify({action,id,key}));}
+      catch(e){clearTimeout(timer);pending.delete(id);reject(e);}
+    });
+  }
+  function removeLegacy(){try{localStorage.removeItem("everthKey");}catch(e){}}
+  function updateStatus(){
+    status.textContent=saved?"API key saved securely on this phone.":"Enter your API key once, then save it.";
+  }
+  function applyKey(value) {
+    // The hosted app uses module-scoped state. Its own Settings and Save handlers
+    // apply the key in memory without writing it to browser localStorage.
+    const wasOpen=dialog.open;
+    if(!wasOpen) originalSettings.call(settings);
+    keyInput.value=value;
+    remember.checked=false;
+    originalSave.call(save);
+    removeLegacy();
+    if(wasOpen) originalSettings.call(settings);
+    remember.checked=true;
+  }
+  settings.onclick=function(e){
+    const result=originalSettings.call(this,e);
+    remember.checked=true;
+    if(ready)updateStatus();
+    return result;
+  };
+  save.onclick=async function(e){
+    e?.preventDefault();
+    if(busy)return;
+    if(!ready){status.textContent="Secure storage is still connecting. Try again shortly.";return;}
+    busy=true;save.disabled=true;
+    const value=keyInput.value.trim(), keep=remember.checked;
+    try{
+      await call(keep&&value?"save":"forget",keep?value:"");
+      saved=Boolean(keep&&value);
+      remember.checked=false;
+      originalSave.call(save);
+      removeLegacy();
+      remember.checked=keep;
+      updateStatus();
+    }catch(error){status.textContent="Could not save the key securely. Please try again. Your previous saved key has not been intentionally removed.";}
+    finally{busy=false;save.disabled=false;}
+  };
+  clear.onclick=function(e){
+    let confirmed=false;
+    const prior=window.confirm;
+    window.confirm=function(message){confirmed=prior.call(window,message);return confirmed;};
+    try{originalClear.call(this,e);}finally{window.confirm=prior;}
+    if(confirmed)call("forget").then(()=>{saved=false;removeLegacy();updateStatus();}).catch(()=>{status.textContent="Unable to remove the secure key. Save an empty key to retry.";});
+  };
+  const onChannel=async function(event){
+    // Native postWebMessage does not guarantee a JavaScript sender origin. The
+    // fresh nonce is injected only into the trusted main frame by Android.
+    if(event.data!==("MyAI credential channel v1:"+nonce) || !event.ports?.length)return;
+    window.removeEventListener("message",onChannel);
+    port=event.ports[0];
+    port.onmessage=function(e){
+      try{
+        const value=JSON.parse(e.data), request=pending.get(value.id);
+        if(!request)return;
+        pending.delete(value.id);clearTimeout(request.timer);
+        if(value.ok)request.resolve(value);else request.reject(Error("Secure storage failed"));
+      }catch(error){}
+    };
+    try {
+      const loaded=await call("load");
+      let value=loaded.key||"";
+      // Migrate an existing remembered browser key once; remove only after encryption succeeds.
+      if(!value){
+        let legacy="";
+        try{legacy=JSON.parse(localStorage.getItem("everthKey")||'""')||"";}catch(e){}
+        if(typeof legacy==="string"&&legacy.trim()){value=legacy.trim();await call("save",value);}
+      }
+      saved=Boolean(value);
+      if(value)applyKey(value);
+      ready=true;updateStatus();
+    }catch(error){
+      // Allow explicit re-save to recover from a damaged or invalidated device vault.
+      ready=true;status.textContent="Secure key could not be restored. Enter your key and save it again.";
+    }finally{keyInput.readOnly=false;save.disabled=false;}
+  };
+  window.addEventListener("message",onChannel);
+  setTimeout(()=>{if(!port){status.textContent="Secure key storage did not connect. Refresh the floating window to retry.";keyInput.readOnly=false;}},7000);
+  return true;
+})();
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/assets/overlay-layout.js)"
 cat > app/src/main/assets/overlay-layout.js <<'MYAI_SOURCE_EOF'
@@ -225,6 +335,9 @@ public final class BubbleService extends Service {
     private WindowManager.LayoutParams params;
     private FrameLayout panel;
     private WebView chat;
+    private WebMessagePort credentialPort;
+    private CredentialVault credentialVault;
+    private int credentialPageGeneration;
     private boolean panelOpen=false;
     private int preferredX,preferredY,preferredWidth,preferredHeight,imeBottom=0;
     private TextView resizeHandle;
@@ -357,6 +470,45 @@ public final class BubbleService extends Service {
           +"if(preference!=='light'){document.documentElement.dataset.theme='dark';var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content='#202224';}"
           +"var option=document.querySelector('#theme option[value=dark]');if(option)option.textContent='Soft charcoal';})()",null);
     }
+    private void closeCredentialPort(){
+        if(credentialPort!=null){try{credentialPort.close();}catch(Exception ignored){}credentialPort=null;}
+    }
+    private void connectCredentialVault(WebView view){
+        if(credentialVault==null)credentialVault=new CredentialVault(this);
+        final int generation=credentialPageGeneration;
+        final String nonce=java.util.UUID.randomUUID().toString();
+        view.evaluateJavascript(readAsset("overlay-credentials.js","").replace("__MYAI_CHANNEL_NONCE__",nonce),ready->{
+            if(!"true".equals(ready)||generation!=credentialPageGeneration||view!=chat||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
+            closeCredentialPort();
+            WebMessagePort[] channel=view.createWebMessageChannel();
+            credentialPort=channel[0];
+            final WebMessagePort port=channel[0];
+            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+                @Override public void onMessage(WebMessagePort sender,WebMessage message){
+                    if(port!=credentialPort||view!=chat||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
+                    try{
+                        String raw=message.getData();
+                        if(raw==null||raw.length()>8192)return;
+                        org.json.JSONObject request=new org.json.JSONObject(raw);
+                        String action=request.optString("action");
+                        org.json.JSONObject reply=new org.json.JSONObject();
+                        reply.put("action",action);reply.put("id",request.optString("id"));
+                        try{
+                            if("load".equals(action)){reply.put("key",credentialVault.read());}
+                            else if("save".equals(action)){credentialVault.save(request.getString("key"));}
+                            else if("forget".equals(action)){credentialVault.clear();}
+                            else return;
+                            reply.put("ok",true);
+                        }catch(Exception e){reply.put("ok",false);}
+                        port.postMessage(new WebMessage(reply.toString()));
+                    }catch(Exception ignored){}
+                }
+            });
+            // Explicit HTTPS origin; the transferable channel is delivered only to the main document.
+            try{view.postWebMessage(new WebMessage("MyAI credential channel v1:"+nonce,new WebMessagePort[]{channel[1]}),Uri.parse("https://"+CHAT_HOST));}
+            catch(Exception e){closeCredentialPort();}
+        });
+    }
     private void buildPanel(){
         panel=new FrameLayout(this){
             @Override public boolean dispatchKeyEvent(KeyEvent e){
@@ -387,7 +539,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.11");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.12");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -396,10 +548,12 @@ public final class BubbleService extends Service {
                 if(request.hasGesture())Toast.makeText(BubbleService.this,"External pages and account sign in are available from the full MyAI app.",Toast.LENGTH_LONG).show();
                 return true;
             }
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap favicon){credentialPageGeneration++;closeCredentialPort();}
             @Override public void onPageFinished(WebView w,String url){
                 if(!trusted(Uri.parse(url)))return;
                 applyCharcoal(w);
                 w.evaluateJavascript(readAsset("overlay-layout.js",""),null);
+                connectCredentialVault(w);
             }
         });
         chat.setWebChromeClient(new WebChromeClient(){
@@ -557,10 +711,68 @@ public final class BubbleService extends Service {
     }
     @Override public void onDestroy(){
         running=false;updateHandler.removeCallbacks(checkForUpdate);hideChat();
+        closeCredentialPort();
         if(chat!=null){try{chat.stopLoading();chat.destroy();}catch(Exception ignored){}chat=null;}
         panel=null;
         if(bubble!=null&&manager!=null){try{manager.removeView(bubble);}catch(Exception ignored){}}
         bubble=null;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
+    }
+}
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/CredentialVault.java)"
+cat > app/src/main/java/com/everth/aibubble/CredentialVault.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Stores only encrypted credentials in app-private preferences. */
+final class CredentialVault {
+    private static final String ALIAS="MyAI_Gemini_Key_v1";
+    private static final String SLOT="gemini_ciphertext";
+    private final SharedPreferences data;
+    CredentialVault(Context context){data=context.getSharedPreferences("myai_secure_credentials",Context.MODE_PRIVATE);}
+    private SecretKey getKey() throws Exception {
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        java.security.Key existing=ks.getKey(ALIAS,null);
+        if(existing instanceof SecretKey)return (SecretKey)existing;
+        KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).setRandomizedEncryptionRequired(true).build());
+        return generator.generateKey();
+    }
+    boolean hasKey(){return data.contains(SLOT);}
+    String read() throws Exception {
+        String stored=data.getString(SLOT,null);if(stored==null)return "";
+        byte[] raw=Base64.decode(stored,Base64.NO_WRAP);
+        if(raw.length<29)throw new java.security.GeneralSecurityException("Invalid encrypted key");
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,getKey(),new GCMParameterSpec(128,raw,0,12));
+        return new String(cipher.doFinal(raw,12,raw.length-12),StandardCharsets.UTF_8);
+    }
+    void save(String value) throws Exception {
+        if(value.isEmpty()){clear();return;}
+        if(value.length()>4096)throw new IllegalArgumentException("Key too long");
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,getKey());
+        byte[] iv=cipher.getIV(),encrypted=cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+        if(iv.length!=12)throw new java.security.GeneralSecurityException("Unexpected IV length");
+        byte[] raw=new byte[iv.length+encrypted.length];
+        System.arraycopy(iv,0,raw,0,iv.length);System.arraycopy(encrypted,0,raw,iv.length,encrypted.length);
+        if(!data.edit().putString(SLOT,Base64.encodeToString(raw,Base64.NO_WRAP)).commit())
+            throw new java.io.IOException("Secure key could not be saved");
+    }
+    void clear() throws Exception {
+        if(!data.edit().remove(SLOT).commit())throw new java.io.IOException("Secure key could not be removed");
     }
 }
 MYAI_SOURCE_EOF
