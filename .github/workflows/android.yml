@@ -1,0 +1,49 @@
+name: Build MyAI Bubble APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/android.yml
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Materialize reviewed Android source
+        run: bash bootstrap-source.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install Android SDK platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build personal APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK signature and package
+        run: |
+          mkdir -p deliverables
+          cp app/build/outputs/apk/debug/app-debug.apk deliverables/MyAI_Bubble_v0.5.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliverables/MyAI_Bubble_v0.5.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliverables/MyAI_Bubble_v0.5.apk > deliverables/APKINFO.txt
+          head -20 deliverables/APKINFO.txt
+          cd deliverables
+          sha256sum MyAI_Bubble_v0.5.apk > SHA256SUMS.txt
+      - name: Package source for offline backup
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.5.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyAI-Bubble-Android
+          path: deliverables/
+          retention-days: 5
+      - name: Publish verified personal APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.5.0 deliverables/MyAI_Bubble_v0.5.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/MyAI_Android_Source_v0.5.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.5.0" --notes "Free personal Android build. Requires Android 8+. Allow display over other apps and start the bubble. Personal debug-signed APK; future builds may require uninstalling the old companion first. No screen recording, accessibility service, or app data reading. Physical device testing not yet completed."
