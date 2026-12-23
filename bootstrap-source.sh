@@ -59,8 +59,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 16
-        versionName '0.16.0'
+        versionCode 17
+        versionName '0.17.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -297,7 +297,19 @@ cat > app/src/main/assets/overlay-layout.js <<'MYAI_SOURCE_EOF'
     .app{height:100dvh!important;min-height:0;max-width:none!important;padding:0 8px!important;display:flex;flex-direction:column}
     .app #chat{flex:1 1 0%;min-height:0;overflow-y:auto;padding:8px 0 12px!important;overscroll-behavior:contain}
     .app>footer{flex:0 0 auto;padding:4px 0!important}
-    #form{padding:4px!important;gap:4px!important}
+    #form{padding:5px!important;gap:5px!important;align-items:flex-end;border-radius:18px}
+    #form:focus-within{border-color:var(--accent)}
+    #form #prompt{display:block;min-width:0;min-height:42px;max-height:none!important;resize:none;overflow-y:auto;box-sizing:border-box;padding:10px 8px;font-size:16px;line-height:1.45}
+    #form #mic{flex-shrink:0;margin-bottom:0}
+    #form #send{flex-shrink:0;margin-bottom:0}
+    #chat{overflow-anchor:none;scroll-behavior:auto}
+    #chat::after{content:"";display:block;height:var(--myai-reading-space,0px);pointer-events:none;flex:none}
+    #chat .msg{margin-bottom:16px}
+    #chat .msg.user .msg-content{max-width:89%;padding:11px 14px}
+    #chat .msg.assistant .msg-content{max-width:100%;line-height:1.62}
+    #chat .msg-content{overflow-wrap:anywhere}
+    #chat .actions{flex-wrap:wrap}
+    @media(max-height:340px){#form{padding:3px!important}#form #prompt{padding:6px 8px}#chat .msg{margin-bottom:10px}}
     #myai-compact-menu{display:grid;gap:8px;padding-bottom:14px;border-bottom:1px solid var(--line)}
     #myai-compact-menu h3{margin:8px 0 0}
     #myai-compact-menu .status{padding:0;min-height:24px}
@@ -310,6 +322,117 @@ cat > app/src/main/assets/overlay-layout.js <<'MYAI_SOURCE_EOF'
     .suggestions{margin-top:10px!important}
   `;
   document.head.appendChild(style);
+
+  // The native overlay keeps the existing app's send logic, history and AI provider.
+  // It manages presentation only: compose, read, and preserve the latest exchange.
+  const chat = document.getElementById('chat');
+  const prompt = document.getElementById('prompt');
+  const form = document.getElementById('form');
+  if (!prompt || !form) return;
+  let lastUserSignature = null, lastMessageCount = 0, manualReading = false;
+  let manualOffset = 0, latestQuestion = null, scheduled = false, anchorPending = false;
+  let priorHeight = 0;
+
+  function resizePrompt() {
+    const available = Math.max(116, app.clientHeight || window.innerHeight);
+    const focused = document.activeElement === prompt;
+    const max = Math.max(42, Math.min(144, Math.floor(available * 0.34)));
+    const min = Math.min(max, focused ? 68 : 42);
+    prompt.style.height = '0px';
+    const wanted = Math.max(min, prompt.scrollHeight);
+    prompt.style.height = Math.min(wanted, max) + 'px';
+    prompt.style.overflowY = wanted > max ? 'auto' : 'hidden';
+  }
+
+  function positionInChat(node) {
+    return node.getBoundingClientRect().top - chat.getBoundingClientRect().top + chat.scrollTop;
+  }
+
+  function updateReadingSpace() {
+    if (!latestQuestion || !latestQuestion.isConnected) {
+      chat.style.setProperty('--myai-reading-space', '0px');
+      return;
+    }
+    const items = chat.querySelectorAll('.msg'), last = items[items.length - 1];
+    // Leave enough room below a short exchange to keep the question at the top
+    // without hiding any reply. Longer replies simply scroll normally.
+    const span = last.getBoundingClientRect().bottom - latestQuestion.getBoundingClientRect().top;
+    const extra = Math.max(0, Math.ceil(chat.clientHeight - span + 8));
+    chat.style.setProperty('--myai-reading-space', extra + 'px');
+  }
+
+  function applyLayout() {
+    scheduled = false;
+    resizePrompt();
+    updateReadingSpace();
+    if (!latestQuestion || !latestQuestion.isConnected) return;
+    const currentHeight = chat.clientHeight;
+    if (anchorPending || (!manualReading && currentHeight !== priorHeight)) {
+      chat.scrollTop = Math.max(0, positionInChat(latestQuestion) - 8);
+    } else if (manualReading && anchorPending === false && currentHeight !== priorHeight) {
+      chat.scrollTop = Math.max(0, positionInChat(latestQuestion) + manualOffset);
+    }
+    anchorPending = false;
+    priorHeight = currentHeight;
+  }
+  function schedule() {
+    if (!scheduled) { scheduled = true; requestAnimationFrame(applyLayout); }
+  }
+  function markReading() {
+    // A physical scrolling gesture means the user controls the reading position.
+    manualReading = true;
+    if (latestQuestion?.isConnected) manualOffset = chat.scrollTop - positionInChat(latestQuestion);
+  }
+  chat.addEventListener('touchmove', markReading, {passive:true});
+  chat.addEventListener('wheel', markReading, {passive:true});
+  chat.addEventListener('pointerdown', markReading, {passive:true});
+  chat.addEventListener('scroll', () => {
+    if (manualReading && latestQuestion?.isConnected && !anchorPending)
+      manualOffset = chat.scrollTop - positionInChat(latestQuestion);
+  }, {passive:true});
+
+  function readMessages(initial = false) {
+    const all = [...chat.querySelectorAll('.msg')];
+    const index = all.findLastIndex ? all.findLastIndex(m => m.classList.contains('user')) :
+      all.map(m => m.classList.contains('user')).lastIndexOf(true);
+    const next = index < 0 ? null : all[index];
+    const signature = next ? index + ':' + (next.querySelector('.msg-content')?.textContent || next.textContent) : null;
+    const newQuestion = signature !== lastUserSignature;
+    latestQuestion = next;
+    if (newQuestion || initial) {
+      manualReading = false; manualOffset = 0; anchorPending = !!next;
+      // Collapse the composer only after a genuine user message was appended.
+      // Do not change focus just because history was restored on page load.
+      if (!initial && next && all.length > lastMessageCount) prompt.blur();
+    } else if (all.length !== lastMessageCount && next) {
+      // The hosted app rebuilds the message DOM and scrolls to the bottom.
+      // Reapply the reading position after the new reply is rendered.
+      updateReadingSpace();
+      if (manualReading) chat.scrollTop = Math.max(0, positionInChat(next) + manualOffset);
+      else anchorPending = true;
+    }
+    lastUserSignature = signature;
+    lastMessageCount = all.length;
+    resizePrompt();
+    updateReadingSpace();
+    if (anchorPending && next) chat.scrollTop = Math.max(0, positionInChat(next) - 8);
+    schedule();
+  }
+  prompt.addEventListener('input', schedule);
+  prompt.addEventListener('focus', schedule);
+  prompt.addEventListener('blur', schedule);
+  form.addEventListener('submit', schedule);
+  // Mutations are batched after the app has finished rebuilding the message list.
+  new MutationObserver(() => readMessages()).observe(chat, {childList:true});
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(() => {
+      if (chat.clientHeight !== priorHeight) schedule();
+    });
+    observer.observe(chat);
+  }
+  window.addEventListener('resize', schedule, {passive:true});
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', schedule, {passive:true});
+  readMessages(true);
 })();
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleService.java)"
@@ -570,7 +693,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.16");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.17");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
