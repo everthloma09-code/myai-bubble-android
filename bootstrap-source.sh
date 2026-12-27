@@ -44,11 +44,6 @@ if (-not (Test-Path $APK)) { throw 'APK not found after build.' }
 Write-Host ('APK created: ' + $APK)
 Get-FileHash -Algorithm SHA256 -Path $APK
 MYAI_SOURCE_EOF
-mkdir -p "$(dirname README.md)"
-cat > README.md <<'MYAI_SOURCE_EOF'
-# MyAI 0.14.0 abstract graphite orb
-An original text-free charcoal orb with a thin graphite metallic rim, subtle luminous orbital ring and a muted sage core. No monogram or visible lettering. Retains credential persistence, compact chat layout, application ID and signing certificate. Real-device testing remains pending.
-MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/build.gradle)"
 cat > app/build.gradle <<'MYAI_SOURCE_EOF'
 plugins { id 'com.android.application' }
@@ -59,8 +54,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 17
-        versionName '0.17.0'
+        versionCode 18
+        versionName '0.18.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -81,6 +76,7 @@ cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <activity android:name=".AttachmentActivity" android:exported="false" />
     <activity android:name=".PhotoStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
     <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
     <service android:name=".BubbleService" android:exported="false" android:foregroundServiceType="specialUse">
@@ -134,6 +130,46 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 :root[data-theme="black"] :is(dialog,.msg-content,#form,.suggestions button,.workspace-nav button,.skill-card,.profile-choice,.result-row){background:#1b1d1e;border-color:#343738;color:#e5e8e7}
 :root[data-theme="black"] .user .msg-content{background:#293c35;color:#edf2ed;border-color:#40564b}
 :root[data-theme="black"] :is(input:not([type=checkbox]),select,.settings-body textarea,#quickText,#itemContent,#privateOutput,#backupText){background:#141617;color:#e5e8e7;border-color:#363a39}
+
+/* v0.18 unified palettes: native settings own the chosen theme. */
+:root[data-theme="dark"]{--myai-bg:#202326;--myai-surface:#303438;--myai-fg:#f1f2f3;--myai-muted:#b9c3c1;--myai-user:#384b46;--myai-accent:#b8dfd4;--myai-on:#20332d;--myai-border:#485051}
+:root[data-theme="black"]{--myai-bg:#101113;--myai-surface:#232528;--myai-fg:#f1f2f3;--myai-muted:#bfbfc7;--myai-user:#30364b;--myai-accent:#a5b7ef;--myai-on:#1c2540;--myai-border:#454951}
+:root[data-theme="light"]{--myai-bg:#f0f2f5;--myai-surface:#ffffff;--myai-fg:#20282d;--myai-muted:#536468;--myai-user:#d9e8e4;--myai-accent:#426d69;--myai-on:#ffffff;--myai-border:#c5d2d3}
+:root[data-theme="ocean"]{--myai-bg:#142431;--myai-surface:#203a49;--myai-fg:#eef8ff;--myai-muted:#b6d0df;--myai-user:#284555;--myai-accent:#92d4eb;--myai-on:#12313e;--myai-border:#426273}
+:root[data-theme="violet"]{--myai-bg:#211d30;--myai-surface:#372f49;--myai-fg:#f4eefb;--myai-muted:#d0c4de;--myai-user:#493c61;--myai-accent:#c7b0ec;--myai-on:#292039;--myai-border:#625576}
+:root[data-theme="forest"]{--myai-bg:#1b2925;--myai-surface:#2e4039;--myai-fg:#edf6ee;--myai-muted:#bed1c3;--myai-user:#3b5245;--myai-accent:#b6d5a3;--myai-on:#243826;--myai-border:#50675b}
+:root[data-theme]{background:var(--myai-bg);color:var(--myai-fg);--line:var(--myai-border);--panel:var(--myai-surface);--accent:var(--myai-accent)}
+:root[data-theme] .app{background:var(--myai-bg)!important;color:var(--myai-fg)}
+:root[data-theme] :is(dialog,button,.suggestions button,.workspace-nav button,.skill-card,.profile-choice,.result-row,#form,.myai-archive-row){background:var(--myai-surface);color:var(--myai-fg);border-color:var(--myai-border)}
+:root[data-theme] :is(.brand small,.status,footer small,.msg-label,.profile-choice small,.connector-status small,p,.skill-card small,.result-row small,.privacy-note,label,.myai-muted,.actions button){color:var(--myai-muted)}
+:root[data-theme] :is(a,.sources a,.workspace-nav span){color:var(--myai-accent)}
+:root[data-theme] :is(.primary,#send,.modes .active,.connector-tabs .selected){background:var(--myai-accent);color:var(--myai-on);border-color:var(--myai-accent)}
+:root[data-theme] :is(input:not([type=checkbox]),select,.settings-body textarea,#itemContent,#privateOutput,#backupText,#quickText){background:var(--myai-bg);color:var(--myai-fg);border-color:var(--myai-border)}
+:root[data-theme] #chat .msg.assistant .msg-content{background:transparent;color:var(--myai-fg);border:0;padding:4px 2px 8px;max-width:100%;font-size:var(--myai-font,16px);line-height:1.68}
+:root[data-theme] #chat .msg.user .msg-content{background:var(--myai-user);color:var(--myai-fg);border-color:var(--myai-border);border-radius:20px 20px 6px 20px;font-size:var(--myai-font,16px)}
+:root[data-theme] #form #prompt{font-size:var(--myai-font,16px);color:var(--myai-fg)}
+:root[data-theme] #form :is(#mic,#myai-attach){background:transparent;border:0;color:var(--myai-accent);font-size:20px;min-width:40px;min-height:44px;padding:5px}
+:root[data-theme] #form #send{border-radius:50%;width:44px;height:44px;padding:0;flex:none}
+:root[data-theme] :is(button,a,input,textarea,select):focus-visible{outline:2px solid var(--myai-accent);outline-offset:2px}
+#myai-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:38px;padding:3px 2px;border-bottom:1px solid var(--line);font-size:12px}
+#myai-toolbar button{padding:6px 10px;min-height:32px;border-radius:10px;font-size:13px}
+#myai-toolbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chat .actions{gap:4px}
+#chat .actions button{min-height:40px;padding:6px 8px;font-size:12px;border:1px solid transparent;border-radius:9px}
+#myai-polish-dialog{max-width:min(96vw,520px)!important;padding:16px!important}
+#myai-polish-dialog h2{font-size:21px}
+#myai-polish-dialog .myai-menu-list{display:grid;gap:8px;margin-top:12px}
+#myai-polish-dialog .myai-menu-list button{text-align:left;min-height:48px;width:100%;padding:10px 12px;font-size:15px}
+#myai-polish-dialog .myai-menu-list button small{display:block;margin-top:3px;color:var(--myai-muted);font-size:12px}
+#myai-polish-dialog .myai-archive-row{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:7px}
+#myai-polish-dialog .myai-archive-row .inline-buttons button{min-width:0;min-height:44px;padding:8px 6px}
+#myai-polish-dialog .myai-archive-row strong{overflow-wrap:anywhere}
+#myai-polish-dialog textarea{width:100%;border:1px solid var(--line);border-radius:9px;background:var(--myai-bg);color:var(--myai-fg)}
+#myai-polish-dialog .myai-muted{font-size:13px;line-height:1.5}
+#myai-polish-dialog [role=status]{min-height:18px;font-size:13px;color:var(--myai-accent)}
+@media(prefers-reduced-motion:no-preference){#form{transition:border-color .12s ease}button{transition:background-color .12s ease}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media(max-height:340px){#myai-toolbar{display:none}}
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/assets/overlay-credentials.js)"
 cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
@@ -221,6 +257,7 @@ cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
     if(event.data!==("MyAI credential channel v1:"+nonce) || !event.ports?.length)return;
     window.removeEventListener("message",onChannel);
     port=event.ports[0];
+    window.myaiNativeAction=(action,value="")=>["copy","share","attach","photos"].includes(action)&&navigator.userActivation?.isActive?call(action,value):Promise.reject(Error("Unsupported action"));
     port.onmessage=function(e){
       try{
         const value=JSON.parse(e.data), request=pending.get(value.id);
@@ -435,6 +472,214 @@ cat > app/src/main/assets/overlay-layout.js <<'MYAI_SOURCE_EOF'
   readMessages(true);
 })();
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/assets/overlay-polish.js)"
+cat > app/src/main/assets/overlay-polish.js <<'MYAI_SOURCE_EOF'
+(function(){
+'use strict';
+if(document.getElementById('myai-polish-dialog'))return;
+const $=id=>document.getElementById(id),chat=$('chat'),form=$('form'),prompt=$('prompt'),send=$('send');
+if(!chat||!form||!prompt||!send||!$('prefs'))return;
+const archiveKey='myai.v18.conversations', historyKey='everthChat', activeKey='myai.v18.active';
+const limit=25, maxChars=1400000;
+const get=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
+const current=()=>get(historyKey,[]);
+const archives=()=>get(archiveKey,[]);
+const isBusy=()=>send.disabled;
+const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
+const node=(tag,label,cls)=>{const e=document.createElement(tag);if(label!==undefined)e.textContent=label;if(cls)e.className=cls;return e;};
+const button=(label,fn,cls)=>{const b=node('button',label,cls);b.type='button';b.addEventListener('click',fn);return b;};
+const titleFor=messages=>String(messages.find(x=>x.role==='user')?.text||'Untitled conversation').replace(/\s+/g,' ').slice(0,72);
+let active=get(activeKey,null);
+if(typeof active!=='string'){active=id();try{localStorage.setItem(activeKey,JSON.stringify(active))}catch{}}
+const dialog=node('dialog');dialog.id='myai-polish-dialog';dialog.setAttribute('aria-labelledby','myai-polish-heading');
+const head=node('div',undefined,'dialog-head'),heading=node('h2');heading.id='myai-polish-heading';
+head.append(heading,button('Close',()=>dialog.close(),'minor'));const content=node('div',undefined,'myai-menu-list'),feedback=node('div');feedback.setAttribute('role','status');dialog.append(head,content,feedback);document.body.append(dialog);
+const notify=t=>feedback.textContent=t;
+function show(name){heading.textContent=name;content.replaceChildren();notify('');if(!dialog.open)dialog.showModal();}
+function explain(t){content.append(node('p',t,'myai-muted'))}
+function row(label,desc,click){const b=button(label,click);if(desc)b.append(node('small',desc));content.append(b);}
+function toExisting(which){dialog.close();if($('prefs').open)$('prefs').close();$(which)?.click();}
+function menu(){show('MyAI');row('Conversations','Search, rename, pin and switch saved chats',conversations);
+row('New chat','Keep your current conversation and start fresh',()=>switchChat(null));
+row('AI Team','Personalization and specialist profiles',()=>toExisting('team'));
+row('Skills & Tools','Guided workflows',()=>toExisting('skills'));
+row('Documents','Write, edit and import selected text',()=>toExisting('docTools'));
+row('Connectors','Google and Microsoft connection setup',()=>toExisting('workspace'));
+row('AI settings','Free provider key, model and answer mode',()=>toExisting('settings'));
+row('Connection status','Check model configuration and device connectivity',diagnostics);
+row('Privacy & Backup','Save or restore local history',privacy);}
+function saveRecords(records){
+ const raw=JSON.stringify(records);
+ if(records.length>limit||raw.length>maxChars)throw Error('Conversation storage is full. Export a backup before starting another chat.');
+ localStorage.setItem(archiveKey,raw);
+}
+function collect(){
+ const records=archives().map(r=>({...r})),messages=current(),i=records.findIndex(r=>r.id===active);
+ if(messages.length){
+  const previous=i>=0?records[i]:null;
+  const record={id:active,title:previous?.title||titleFor(messages),pinned:previous?.pinned||false,updated:Date.now(),messages};
+  if(i<0)records.push(record);else records[i]=record;
+ }else if(i>=0){records.splice(i,1);}
+ return records;
+}
+function switchChat(target){
+ if(isBusy()){notify('Wait for the current reply to finish.');return;}
+ if(target&&target.id===active){dialog.close();return;}
+ // Store the original conversation first; never remove existing history before archive succeeds.
+ const oldHistory=localStorage.getItem(historyKey),oldActive=localStorage.getItem(activeKey);
+ try{
+  const records=collect();saveRecords(records);
+  const next=target?records.find(r=>r.id===target.id):null;
+  if(target&&!next)throw Error('That conversation is unavailable.');
+  localStorage.setItem(historyKey,JSON.stringify(next?.messages||[]));
+  localStorage.setItem(activeKey,JSON.stringify(next?.id||id()));
+  location.reload();
+ }catch(e){
+  try{if(oldHistory===null)localStorage.removeItem(historyKey);else localStorage.setItem(historyKey,oldHistory);if(oldActive===null)localStorage.removeItem(activeKey);else localStorage.setItem(activeKey,oldActive);}catch{}
+  notify(e.message||'Could not switch chats. Current conversation was not intentionally cleared.');
+ }
+}
+function conversations(){
+ show('Conversations');explain('Conversations stay on this device. New chats keep the previous chat automatically. Up to 25 saved conversations (each uses the existing 60-message storage limit).');
+ row('Start new chat',null,()=>switchChat(null));
+ const search=node('input');search.type='search';search.placeholder='Search saved conversations';search.setAttribute('aria-label','Search saved conversations');content.append(search);
+ const list=node('div',undefined,'myai-menu-list');content.append(list);
+ function display(){
+  list.replaceChildren();
+  const q=search.value.toLowerCase().trim(),records=collect().sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated);
+  for(const r of records.filter(x=>!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>String(m.text).toLowerCase().includes(q)))){
+   const item=node('div',undefined,'myai-archive-row'),name=node('strong',(r.pinned?'Pinned · ':'')+r.title+(r.id===active?' · Current':''));
+   const desc=node('small',new Date(r.updated).toLocaleDateString()+' · '+r.messages.length+' messages','myai-muted');
+   const controls=node('div',undefined,'inline-buttons');
+   controls.append(button('Open',()=>switchChat(r)),button(r.pinned?'Unpin':'Pin',()=>{
+    try{saveRecords(collect().map(x=>x.id===r.id?{...x,pinned:!r.pinned}:x));display()}catch(e){notify(e.message)}
+   }),button('Rename',()=>{
+    const input=node('input');input.value=r.title;input.maxLength=80;input.setAttribute('aria-label','Conversation name');
+    const save=button('Save name',()=>{try{saveRecords(collect().map(x=>x.id===r.id?{...x,title:input.value.trim()||r.title}:x));display()}catch(e){notify(e.message)}});
+    item.append(input,save);input.focus();input.select();
+   }));item.append(name,desc,controls);list.append(item);
+  }
+  if(!list.children.length)list.append(node('p','No matching conversations.','myai-muted'));
+ }
+ search.addEventListener('input',display);display();
+}
+function diagnostics(){
+ show('Connection status');const pref=get('everthPrefs',{}),vault=$('myai-vault-status')?.textContent||'Secure storage is connecting.';
+ explain('Internet: '+(navigator.onLine?'Device reports online':'Device reports offline')+'. This does not verify Gemini service access.');
+ explain('Answer mode: '+($('status')?.textContent||get('everthMode','auto'))+'\nModel: '+(pref.model||'gemini-2.5-flash-lite'));
+ explain(vault);explain('Local AI: '+($('local-status')?.textContent||'Not loaded'));
+ const last=[...chat.querySelectorAll('.assistant .msg-label')].pop()?.textContent;
+ if(last)explain('Last reply source: '+last);
+ row('Open AI settings','Check key and model. Keep provider billing disabled.',()=>toExisting('settings'));
+ row('Try a connection test','Prepares a test prompt; you choose whether to send.',()=>{dialog.close();prompt.value='Reply with a brief greeting and identify your answer source.';prompt.dispatchEvent(new Event('input'));prompt.focus()});
+}
+function privacy(){
+ show('Privacy & Backup');explain('Everything in this organizer is saved locally. Online AI may send your submitted prompts and recent conversation context to the selected provider. The secure API key is not exported.');
+ row('Current chat and settings backup','Includes existing personality, team and skills',()=>{dialog.close();$('settings').click();$('openBackup').click()});
+ row('All conversation backup','Export or import saved chats as private JSON',archiveBackup);
+ row('AI settings','Manage your API key and local model',()=>toExisting('settings'));
+ row('Clear saved conversations','Removes archived chats only, not the open conversation or credentials',()=>{
+  if(isBusy()){notify('Wait for the reply to finish.');return}
+  if(confirm('Delete all saved conversations? Export a backup first. The current chat is kept.')){
+   try{localStorage.removeItem(archiveKey);notify('Saved conversations cleared. Current chat kept.')}catch(e){notify('Could not clear archives.')}
+  }
+ });
+}
+function archiveBackup(){
+ show('Conversation backup');explain('This backup contains private conversations and titles, but no API keys. Store it privately. Import merges by conversation ID; it does not replace your active chat.');
+ const field=node('textarea');field.rows=7;field.placeholder='Create a backup or paste a conversation backup';field.setAttribute('aria-label','Conversation backup JSON');content.append(field);
+ row('Create backup',null,()=>{try{field.value=JSON.stringify({format:'myai-conversations-v18',records:collect()});notify('Backup ready to copy.')}catch(e){notify(e.message)}});
+ row('Copy backup',null,async()=>{if(!field.value){notify('Create a backup first.');return}try{await navigator.clipboard.writeText(field.value);notify('Copied.')}catch{field.focus();field.select();notify('Text selected. Long press to copy.')}});
+ row('Import backup',null,()=>{
+  try{
+   if(field.value.length>maxChars+100)throw Error('Backup is too large.');
+   const data=JSON.parse(field.value);
+   if(data.format!=='myai-conversations-v18'||!Array.isArray(data.records)||data.records.length>limit)throw Error('Unsupported backup.');
+   const valid=data.records.every(r=>r&&typeof r.id==='string'&&r.id.length<80&&typeof r.title==='string'&&r.title.length<=80&&typeof r.pinned==='boolean'&&Number.isFinite(r.updated)&&Array.isArray(r.messages)&&r.messages.length<=60&&r.messages.every(m=>m&&['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.length<=100000&&(!m.label||typeof m.label==='string')&&(!m.sources||Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.url==='string'&&(!s.title||typeof s.title==='string')))));
+   if(!valid)throw Error('Backup contains invalid records.');
+   const merged=collect(),ids=new Set(merged.map(r=>r.id));
+   for(const r of data.records)if(!ids.has(r.id)){merged.push(r);ids.add(r.id)}
+   saveRecords(merged);notify('Imported new conversations. Existing chats and settings were retained.');
+  }catch(e){notify(e.message||'Import failed.')}
+ });
+}
+function attach(){
+ show('Add to message');explain('Documents are inserted into the draft for review. Nothing is sent until you tap Send.');
+ row('Choose text document','TXT, Markdown, CSV or JSON up to 6,000 characters',()=>{dialog.close();native('attach').catch(()=>alert('Document picker unavailable. Open Documents or paste text.'))});
+ row('Photo studio','Open the existing free photo editing tools',()=>{dialog.close();native('photos').catch(()=>alert('Open Photo studio from the MyAI app.'))});
+ row('Paste text','Add content from your clipboard manually',()=>{dialog.close();prompt.focus()});
+}
+function native(action,value){return window.myaiNativeAction?window.myaiNativeAction(action,value):Promise.reject(Error('Native tools are not ready.'))}
+window.myaiAttachText=(name,text)=>{if(typeof text!=='string'||text.length>6000)return;prompt.value+=(prompt.value?'\n\n':'')+'Selected document: '+name+'\n'+text;prompt.dispatchEvent(new Event('input'));prompt.focus()};
+window.myaiPolishOpen=(screen)=>{if($('prefs').open)$('prefs').close();({menu,diagnostics,privacy,conversations}[screen]||menu)()};
+const toolbar=node('div');toolbar.id='myai-toolbar';
+const status=node('span','Personal assistant');status.setAttribute('role','status');
+toolbar.append(button('Chats',conversations),status,button('New chat',()=>{conversations();switchChat(null)}));chat.before(toolbar);
+function updateStatus(){status.textContent=$('status')?.textContent||'Personal assistant'}
+if($('status'))new MutationObserver(updateStatus).observe($('status'),{childList:true,characterData:true,subtree:true});updateStatus();
+// Keep previous settings control safe: native folder manager intercepts destructive New Chat.
+$('new')?.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();if($('prefs').open)$('prefs').close();conversations();switchChat(null)},true);
+const add=button('+',attach);add.id='myai-attach';add.setAttribute('aria-label','Add a document or open Photo Studio');form.prepend(add);
+function decorate(){
+ for(const msg of chat.querySelectorAll('.msg.assistant')){
+  const actions=msg.querySelector('.actions');if(!actions||actions.dataset.myaiPolished)continue;
+  actions.dataset.myaiPolished='1';
+  const answer=msg.querySelector('.msg-content')?.textContent||'';
+  const originalCopy=[...actions.querySelectorAll('button')].find(b=>b.textContent==='Copy');
+  if(originalCopy)originalCopy.onclick=async()=>{try{await native('copy',answer);originalCopy.textContent='Copied';setTimeout(()=>originalCopy.textContent='Copy',1300)}catch{try{await navigator.clipboard.writeText(answer);originalCopy.textContent='Copied'}catch{originalCopy.textContent='Select text to copy'}}};
+  actions.append(button('Share',()=>native('share',answer).catch(()=>alert('Sharing unavailable. Copy this response instead.'))));
+  const prev=msg.previousElementSibling;
+  if(prev?.classList.contains('user'))actions.append(button('Try again',()=>{
+   if(isBusy()){alert('Wait for the current response.');return}
+   // Preserve the previous response; prepare original prompt for explicit resend.
+   prompt.value=prev.querySelector('.msg-content')?.textContent||'';prompt.dispatchEvent(new Event('input'));prompt.focus();
+  }));
+ }
+}
+new MutationObserver(decorate).observe(chat,{childList:true});decorate();
+})();
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/AttachmentActivity.java)"
+cat > app/src/main/java/com/everth/aibubble/AttachmentActivity.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.net.Uri;
+import android.widget.Toast;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+
+/** User initiated document picker. Reads only selected text, never uploads it. */
+public final class AttachmentActivity extends Activity {
+    interface Receiver {void accept(String name,String text);}
+    static Receiver receiver;
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        if(state==null){
+            try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"text/plain","text/markdown","text/csv","application/json"}),11);}
+            catch(Exception e){Toast.makeText(this,"No document picker available.",Toast.LENGTH_SHORT).show();finish();}
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        Receiver callback=receiver;receiver=null;
+        if(request==11&&result==RESULT_OK&&data!=null&&data.getData()!=null&&callback!=null){
+            Uri uri=data.getData();
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                if(in==null)throw new IOException();
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[2048];int n;
+                while((n=in.read(b))!=-1){bytes.write(b,0,n);if(bytes.size()>24000)throw new IOException("Choose a text file under 24 KB.");}
+                String text=bytes.toString(StandardCharsets.UTF_8.name());
+                if(text.indexOf('\u0000')>=0||text.indexOf('\ufffd')>=0||text.length()>6000)throw new IOException("Choose readable UTF-8 text under 6,000 characters.");
+                callback.accept("Selected document",text);
+            }catch(Exception e){Toast.makeText(this,e.getMessage()==null?"Unable to read selected text document.":e.getMessage(),Toast.LENGTH_LONG).show();}
+        }
+        finish();
+    }
+}
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleService.java)"
 cat > app/src/main/java/com/everth/aibubble/BubbleService.java <<'MYAI_SOURCE_EOF'
 package com.everth.aibubble;
@@ -470,7 +715,12 @@ public final class BubbleService extends Service {
     private int credentialPageGeneration;
     private boolean panelOpen=false;
     private int preferredX,preferredY,preferredWidth,preferredHeight,imeBottom=0;
-    private TextView resizeHandle;
+    private TextView resizeHandle, panelTitle;
+    private LinearLayout panelHeader,panelFooter;
+    private Button photoButton;
+    private final java.util.ArrayList<Button> panelButtons=new java.util.ArrayList<>();
+    private boolean maximized=false;
+    private int restoreX,restoreY,restoreW,restoreH;
     private WindowManager.LayoutParams panelParams;
     private AlertDialog jsDialog;
     private final android.os.Handler updateHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -559,9 +809,9 @@ public final class BubbleService extends Service {
                                 try{manager.updateViewLayout(bubble,params);}catch(Exception e){stopSelf();}
                             }return true;
                         case MotionEvent.ACTION_UP:
-                            if(moved)prefs().edit().putInt("x",params.x).putInt("y",params.y).apply();else view.performClick();
+                            if(moved)snapBubble();else view.performClick();
                             return true;
-                        case MotionEvent.ACTION_CANCEL:return true;
+                        case MotionEvent.ACTION_CANCEL:if(moved)rememberBubble();return true;
                     }return false;
                 }
             });
@@ -569,6 +819,14 @@ public final class BubbleService extends Service {
             manager.addView(bubble,params);running=true;updateHandler.post(checkForUpdate);
         }catch(Exception e){Toast.makeText(this,"Android could not show the floating bubble.",Toast.LENGTH_LONG).show();stopSelf();}
         return START_NOT_STICKY;
+    }
+    private void rememberBubble(){prefs().edit().putInt("x",params.x).putInt("y",params.y).apply();}
+    private void snapBubble(){
+        if(!prefs().getBoolean("snap_edge",true)){rememberBubble();return;}
+        int edge=Math.max(0,availableSize()[0]-params.width);
+        params.x=params.x<edge/2?0:edge;clamp();
+        try{manager.updateViewLayout(bubble,params);}catch(Exception ignored){}
+        rememberBubble();
     }
     private boolean trusted(Uri uri){
         return uri!=null&&"https".equalsIgnoreCase(uri.getScheme())&&CHAT_HOST.equalsIgnoreCase(uri.getHost())&&(uri.getPort()==-1||uri.getPort()==443)&&uri.getUserInfo()==null;
@@ -583,7 +841,7 @@ public final class BubbleService extends Service {
         b.setTextColor(0xffe8e9e7);b.setBackground(background(0xff394a45,10));
         b.setPadding(dp(7),0,dp(7),0);b.setOnClickListener(v->action.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(38));lp.setMargins(dp(5),0,0,0);b.setLayoutParams(lp);
-        return b;
+        panelButtons.add(b);return b;
     }
     private String readAsset(String filename,String fallback){
         try(java.io.InputStream in=getAssets().open(filename);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
@@ -594,11 +852,23 @@ public final class BubbleService extends Service {
     }
     private void applyCharcoal(WebView view){
         if(view==null||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
+        int i=MainActivity.themeIndex(prefs());
+        int[] bg={0xff202326,0xff101113,0xfff0f2f5,0xff142431,0xff211d30,0xff1b2925};
+        int[] surface={0xff303438,0xff232528,0xffe2e8eb,0xff203a49,0xff372f49,0xff2e4039};
+        int fg=i==2?0xff20282d:0xfff1f2f3;
+        if(panel!=null)panel.setBackground(background(bg[i],18));
+        if(panelHeader!=null)panelHeader.setBackgroundColor(bg[i]);
+        if(panelFooter!=null)panelFooter.setBackgroundColor(bg[i]);
+        if(panelTitle!=null)panelTitle.setTextColor(fg);
+        for(Button b:panelButtons){b.setTextColor(fg);b.setBackground(background(surface[i],12));}
+        if(photoButton!=null){photoButton.setTextColor(fg);photoButton.setBackground(background(surface[i],10));}
+        if(resizeHandle!=null){resizeHandle.setTextColor(fg);resizeHandle.setBackground(background(surface[i],10));}
+        view.setBackgroundColor(bg[i]);
         String css=org.json.JSONObject.quote(readAsset("overlay-charcoal.css",":root{background:#202224;color:#e8e9e7}"));
         String theme=org.json.JSONObject.quote(MainActivity.THEME_KEYS[MainActivity.themeIndex(prefs())]);
         view.evaluateJavascript("(function(){var s=document.getElementById('myai-native-charcoal');"
           +"if(!s){s=document.createElement('style');s.id='myai-native-charcoal';document.head.appendChild(s);}s.textContent="+css+";"
-          +"window.myaiNativeTheme="+theme+";"
+          +"window.myaiNativeTheme="+theme+";document.documentElement.style.setProperty('--myai-font','"+Math.max(14,Math.min(20,prefs().getInt("chat_text_size",16)))+"px');"
           +"if(window.myaiNativeAppearanceObserver)window.myaiNativeAppearanceObserver.disconnect();"
           +"function apply(){var t=window.myaiNativeTheme,r=document.documentElement;if(r.dataset.theme!==t)r.dataset.theme=t;"
           +"var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content=t==='light'?'#f2f6fc':t==='black'?'#101112':'#202224';"
@@ -612,17 +882,38 @@ public final class BubbleService extends Service {
     private void showSettingsMenu(){
         if(!panelOpen)return;
         try{
-            int selected=MainActivity.themeIndex(prefs());
-            String[] options={"Chat settings (API key, skills, team)","Soft charcoal"+(selected==0?"  ✓":""),"AMOLED black"+(selected==1?"  ✓":""),"Soft light"+(selected==2?"  ✓":"")};
+            String[] options={"Conversations and tools","Appearance","Text size","Connection status","Privacy and backup"};
             jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
-                .setTitle("MyAI settings").setItems(options,(dialog,which)->{
-                    if(which==0){openSettings();return;}
-                    prefs().edit().putString("chat_theme",MainActivity.THEME_KEYS[which-1]).apply();
-                    applyCharcoal(chat);
+                .setTitle("MyAI menu").setItems(options,(dialog,which)->{
+                    if(which==1){chooseTheme();return;}
+                    if(which==2){chooseTextSize();return;}
+                    if(which==3){openPolishDialog("diagnostics");return;}
+                    if(which==4){openPolishDialog("privacy");return;}
+                    openPolishDialog("menu");
                 }).setNegativeButton("Cancel",null).create();
             jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
             jsDialog.show();
         }catch(Exception e){Toast.makeText(this,"Open MyAI > Customize > Choose chat theme.",Toast.LENGTH_LONG).show();}
+    }
+    private void openPolishDialog(String screen){
+        if(chat==null||chat.getUrl()==null||!trusted(Uri.parse(chat.getUrl())))return;
+        chat.evaluateJavascript("window.myaiPolishOpen ? window.myaiPolishOpen("+org.json.JSONObject.quote(screen)+") : document.getElementById('settings').click()",null);
+    }
+    private void chooseTheme(){
+        jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
+            .setTitle("Chat appearance").setSingleChoiceItems(MainActivity.THEME_LABELS,MainActivity.themeIndex(prefs()),(d,w)->{
+                prefs().edit().putString("chat_theme",MainActivity.THEME_KEYS[w]).apply();applyCharcoal(chat);d.dismiss();
+            }).setNegativeButton("Cancel",null).create();
+        jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);jsDialog.show();
+    }
+    private void chooseTextSize(){
+        String[] labels={"Small · 14","Comfortable · 16","Large · 18","Extra large · 20"};
+        int current=(Math.max(14,Math.min(20,prefs().getInt("chat_text_size",16)))-14)/2;
+        jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
+            .setTitle("Conversation text size").setSingleChoiceItems(labels,current,(d,w)->{
+                prefs().edit().putInt("chat_text_size",14+w*2).apply();applyCharcoal(chat);d.dismiss();
+            }).setNegativeButton("Cancel",null).create();
+        jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);jsDialog.show();
     }
     private void closeCredentialPort(){
         if(credentialPort!=null){try{credentialPort.close();}catch(Exception ignored){}credentialPort=null;}
@@ -642,7 +933,7 @@ public final class BubbleService extends Service {
                     if(port!=credentialPort||view!=chat||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
                     try{
                         String raw=message.getData();
-                        if(raw==null||raw.length()>8192)return;
+                        if(raw==null||raw.length()>40000)return;
                         org.json.JSONObject request=new org.json.JSONObject(raw);
                         String action=request.optString("action");
                         org.json.JSONObject reply=new org.json.JSONObject();
@@ -651,6 +942,25 @@ public final class BubbleService extends Service {
                             if("load".equals(action)){reply.put("key",credentialVault.read());}
                             else if("save".equals(action)){credentialVault.save(request.getString("key"));}
                             else if("forget".equals(action)){credentialVault.clear();}
+                            else if("copy".equals(action)){
+                                String value=request.getString("key");if(value.length()>6000)throw new IllegalArgumentException();
+                                android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                                clipboard.setPrimaryClip(ClipData.newPlainText("MyAI response",value));
+                            }else if("share".equals(action)){
+                                String value=request.getString("key");if(value.length()>6000||!panelOpen)throw new IllegalArgumentException();
+                                Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value);
+                                startActivity(Intent.createChooser(send,"Share MyAI response").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }else if("attach".equals(action)){
+                                if(!panelOpen)throw new IllegalArgumentException();
+                                AttachmentActivity.receiver=(name,value)->{
+                                    if(generation!=credentialPageGeneration||view!=chat||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
+                                    view.evaluateJavascript("window.myaiAttachText && window.myaiAttachText("+org.json.JSONObject.quote(name)+","+org.json.JSONObject.quote(value)+")",null);
+                                };
+                                startActivity(new Intent(BubbleService.this,AttachmentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }else if("photos".equals(action)){
+                                if(!panelOpen)throw new IllegalArgumentException();
+                                hideChat();startActivity(new Intent(BubbleService.this,PhotoStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }
                             else return;
                             reply.put("ok",true);
                         }catch(Exception e){reply.put("ok",false);}
@@ -673,18 +983,18 @@ public final class BubbleService extends Service {
         panel.setBackground(background(0xff202224,18));panel.setClipToOutline(true);panel.setElevation(dp(10));
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         panel.addView(layout,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout header=new LinearLayout(this);panelHeader=header;header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(10),dp(3),dp(5),dp(3));header.setBackgroundColor(0xff292c2e);
-        TextView title=new TextView(this);title.setText("MyAI  ⋮⋮");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe8e9e7);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView title=new TextView(this);panelTitle=title;title.setText("MyAI");title.setContentDescription("MyAI chat. Drag this header to move the window.");title.setTextSize(16);title.setTextColor(0xffe8e9e7);title.setTypeface(null,android.graphics.Typeface.BOLD);
         header.addView(title,new LinearLayout.LayoutParams(0,-1,1f));
         title.setGravity(Gravity.CENTER_VERTICAL);
         View.OnTouchListener move=geometryGesture(false);
         header.setOnTouchListener(move);title.setOnTouchListener(move);
         header.addView(headerButton("⚙","Open MyAI settings and appearance",this::showSettingsMenu));
-        header.addView(headerButton("⛶","Expand conversation",this::maximizePanel));
-        header.addView(headerButton("↻","Reload chat",()->{if(chat!=null)chat.reload();}));
+        header.addView(headerButton("⛶","Expand or restore conversation",this::maximizePanel));
+        
         header.addView(headerButton("×","Collapse chat to bubble",this::hideChat));
-        layout.addView(header,new LinearLayout.LayoutParams(-1,dp(44)));
+        layout.addView(header,new LinearLayout.LayoutParams(-1,dp(48)));
         chat=new WebView(this);chat.setBackgroundColor(0xff202224);
         WebSettings settings=chat.getSettings();
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
@@ -693,7 +1003,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.17");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.18");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -707,6 +1017,7 @@ public final class BubbleService extends Service {
                 if(!trusted(Uri.parse(url)))return;
                 applyCharcoal(w);
                 w.evaluateJavascript(readAsset("overlay-layout.js",""),null);
+                w.evaluateJavascript(readAsset("overlay-polish.js",""),null);
                 connectCredentialVault(w);
             }
         });
@@ -728,14 +1039,14 @@ public final class BubbleService extends Service {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String defaultValue,JsPromptResult result){result.cancel();return true;}
         });
         layout.addView(chat,new LinearLayout.LayoutParams(-1,0,1f));
-        LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        LinearLayout footer=new LinearLayout(this);panelFooter=footer;footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         footer.setBackgroundColor(0xff292c2e);footer.setPadding(dp(8),0,dp(6),0);
         resizeHandle=new TextView(this);resizeHandle.setText("Resize ↘");resizeHandle.setTextSize(14);resizeHandle.setTextColor(0xffd8e4dd);
         resizeHandle.setGravity(Gravity.CENTER);resizeHandle.setBackground(background(0xff394a45,9));
         resizeHandle.setContentDescription("Drag the bottom right handle to resize the chat; tap to reset size.");
         resizeHandle.setClickable(true);resizeHandle.setOnClickListener(v->resetPanel());
         resizeHandle.setOnTouchListener(geometryGesture(true));
-        Button photos=new Button(this);photos.setText("Photos");photos.setTextSize(13);photos.setAllCaps(false);
+        Button photos=new Button(this);photoButton=photos;photos.setText("Photos");photos.setTextSize(13);photos.setAllCaps(false);
         photos.setTextColor(0xffe8e9e7);photos.setBackground(background(0xff394a45,9));photos.setPadding(0,0,0,0);
         photos.setContentDescription("Open free photo studio");
         photos.setOnClickListener(v->{hideChat();try{startActivity(new Intent(this,PhotoStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(Exception e){Toast.makeText(this,"Open MyAI and tap Photo studio.",Toast.LENGTH_SHORT).show();}});
@@ -777,6 +1088,8 @@ public final class BubbleService extends Service {
     }
     private void maximizePanel(){
         int[] screen=availableSize();
+        if(maximized){preferredX=restoreX;preferredY=restoreY;preferredWidth=restoreW;preferredHeight=restoreH;maximized=false;rememberPanel();applyPanelGeometry();return;}
+        restoreX=preferredX;restoreY=preferredY;restoreW=preferredWidth;restoreH=preferredHeight;maximized=true;
         preferredWidth=Math.max(minWidth(screen[0]),screen[0]-dp(4));
         preferredHeight=Math.max(minHeight(screen[1]),screen[1]-dp(4));
         preferredX=Math.max(0,(screen[0]-preferredWidth)/2);
@@ -784,6 +1097,7 @@ public final class BubbleService extends Service {
         rememberPanel();applyPanelGeometry();
     }
     private void resetPanel(){
+        maximized=false;
         prefs().edit().remove("panel_width").remove("panel_height").remove("panel_x").remove("panel_y").apply();
         readPanelGeometry();applyPanelGeometry();
     }
@@ -812,6 +1126,7 @@ public final class BubbleService extends Service {
                         int dx=Math.round(event.getRawX()-startX),dy=Math.round(event.getRawY()-startY);
                         if(Math.abs(dx)+Math.abs(dy)>dp(4))moved=true;
                         if(moved){
+                            maximized=false;
                             int[] screen=panelBounds();
                             if(resize){
                                 // Anchor the upper left corner while moving the lower right handle.
@@ -871,7 +1186,7 @@ public final class BubbleService extends Service {
     }
     @Override public void onDestroy(){
         running=false;updateHandler.removeCallbacks(checkForUpdate);hideChat();
-        closeCredentialPort();
+        AttachmentActivity.receiver=null;closeCredentialPort();
         if(chat!=null){try{chat.stopLoading();chat.destroy();}catch(Exception ignored){}chat=null;}
         panel=null;
         if(bubble!=null&&manager!=null){try{manager.removeView(bubble);}catch(Exception ignored){}}
@@ -974,8 +1289,8 @@ public final class MainActivity extends Activity {
         return 0;
     }
     static int bubbleDrawable(SharedPreferences prefs){return DESIGN_DRAWABLES[designIndex(prefs)];}
-    static final String[] THEME_KEYS={"dark","black","light"};
-    static final String[] THEME_LABELS={"Soft charcoal","AMOLED black","Soft light"};
+    static final String[] THEME_KEYS={"dark","black","light","ocean","violet","forest"};
+    static final String[] THEME_LABELS={"Soft charcoal","Midnight black","Pearl light","Ocean night","Deep violet","Forest slate"};
     static int themeIndex(SharedPreferences prefs){
         String selected=prefs.getString("chat_theme","dark");
         for(int i=0;i<THEME_KEYS.length;i++)if(THEME_KEYS[i].equals(selected))return i;
@@ -1096,6 +1411,16 @@ public final class MainActivity extends Activity {
                     themeLabel.setText("Current: "+THEME_LABELS[which]);refreshBubble();dialog.dismiss();
                 }).setNegativeButton("Cancel",null).show();
         }));
+        TextView sizeText=text("Chat text: "+prefs.getInt("chat_text_size",16)+" sp",15,0xffd6dad7);stack.addView(sizeText);
+        SeekBar textSize=new SeekBar(this);textSize.setMax(6);textSize.setProgress(Math.max(0,Math.min(6,prefs.getInt("chat_text_size",16)-14)));stack.addView(textSize);
+        textSize.setContentDescription("Conversation text size");
+        textSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar bar,int value,boolean user){sizeText.setText("Chat text: "+(14+value)+" sp");if(user)prefs.edit().putInt("chat_text_size",14+value).apply();}
+            public void onStartTrackingTouch(SeekBar bar){}
+            public void onStopTrackingTouch(SeekBar bar){refreshBubble();}
+        });
+        Switch snap=new Switch(this);snap.setText("Snap floating bubble to nearest screen edge");snap.setTextColor(0xffe8e9e7);snap.setChecked(prefs.getBoolean("snap_edge",true));
+        snap.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("snap_edge",checked).apply());stack.addView(snap);
         stack.addView(text("Floating bubble design",16,0xffd6dad7));
         stack.addView(text("Choose a design. Changes apply immediately.",14,0xffbfc5c3));
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.VERTICAL);
@@ -1538,4 +1863,51 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = 'MyAIBubble'
 include ':app'
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname tests/ui-test.cjs)"
+cat > tests/ui-test.cjs <<'MYAI_SOURCE_EOF'
+const {chromium}=require('playwright');
+const fs=require('fs'),assert=require('assert/strict');
+const path=require('path');
+const base=path.resolve(__dirname,'../app/src/main/assets');
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ try {
+ const page=await b.newPage({viewport:{width:360,height:640}});
+ await page.route('https://myai.test/**',r=>r.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="dark"><head><meta name=viewport content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;font-family:sans-serif}.msg{display:flex;flex-direction:column;align-items:flex-start}.msg.user{align-items:flex-end}.msg-content{white-space:pre-wrap}.app{display:flex;flex-direction:column}#form{display:flex}#prompt{flex:1}dialog{width:95%}.actions{display:flex}.minor{margin-left:auto}</style></head><body><div class=app><header><button id=team>Team</button><button id=settings>Settings</button></header><nav class=workspace-nav><button id=skills>Skills</button><button id=docTools>Documents</button><button id=workspace>Connectors</button></nav><div class=status><span id=status>Online · Hybrid</span><button id=new>New</button></div><main id=chat></main><footer><div class=modes><button>Hybrid</button></div><form id=form><button id=mic type=button>Mic</button><textarea rows=1 id=prompt></textarea><button id=send type=submit>Send</button></form></footer></div><dialog id=prefs><div class=settings-body></div></dialog></body></html>`}));
+ await page.goto('https://myai.test/');
+ const init=async()=>{
+  await page.evaluate(()=>{
+   const chat=document.getElementById('chat'),p=document.getElementById('prompt');
+   let h=JSON.parse(localStorage.getItem('everthChat')||'[]');
+   const render=()=>{chat.replaceChildren();for(const m of h){let a=document.createElement('article');a.className='msg '+m.role;let c=document.createElement('div');c.className='msg-content';c.textContent=m.text;a.append(c);if(m.role==='assistant'){let actions=document.createElement('div');actions.className='actions';for(let n of ['Copy','Read aloud','Download']){let button=document.createElement('button');button.textContent=n;actions.append(button)}a.append(actions)}chat.append(a)}chat.scrollTop=chat.scrollHeight};
+   window.addMsg=(role,text)=>{h.push({role,text});localStorage.setItem('everthChat',JSON.stringify(h));render()};
+   document.getElementById('form').onsubmit=e=>{e.preventDefault();let value=p.value;p.value='';window.addMsg('user',value)};
+   render();
+  });
+  for(const file of ['overlay-charcoal.css','overlay-layout.js','overlay-polish.js']){if(file.endsWith('.css'))await page.addStyleTag({content:fs.readFileSync(path.join(base,file),'utf8')});else await page.addScriptTag({content:fs.readFileSync(path.join(base,file),'utf8')})}
+ };
+ await init();
+ await page.evaluate(()=>{window.addMsg('user','Original saved question');window.addMsg('assistant','Original answer');});
+ await page.locator('#prompt').focus();await page.locator('#prompt').fill('Long draft '.repeat(80));
+ await page.waitForFunction(()=>document.querySelector('#prompt').getBoundingClientRect().height>=68);
+ const grown=await page.locator('#prompt').evaluate(x=>x.getBoundingClientRect().height);await page.locator('#send').click();
+ await page.waitForFunction(()=>document.activeElement!==document.getElementById('prompt')&&document.querySelector('#prompt').getBoundingClientRect().height<=48);
+ const compact=await page.locator('#prompt').evaluate(x=>x.getBoundingClientRect().height);assert(grown>compact);
+ await page.evaluate(()=>window.addMsg('assistant','Detailed answer '.repeat(200)));
+ await page.waitForFunction(()=>document.querySelectorAll('.actions [type=button]').length>=2);
+ await Promise.all([page.waitForNavigation(),page.getByRole('button',{name:'New chat',exact:true}).click()]);await init();
+ assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('everthChat'))),[]);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('myai.v18.conversations')).length),1);
+ await page.getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:'Pin',exact:true}).click();
+ await page.getByRole('button',{name:'Rename',exact:true}).click();await page.getByRole('textbox',{name:'Conversation name'}).fill('Work plan');await page.getByRole('button',{name:'Save name'}).click();await page.getByRole('searchbox').fill('Work plan');
+ await Promise.all([page.waitForNavigation(),page.getByRole('button',{name:'Open',exact:true}).click()]);await init();
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('everthChat'))[0].text),'Original saved question');
+ for(const theme of ['dark','black','light','ocean','violet','forest']){
+  const palette=await page.evaluate(t=>{document.documentElement.dataset.theme=t;const s=getComputedStyle(document.documentElement);return [s.getPropertyValue('--myai-bg').trim(),s.getPropertyValue('--myai-fg').trim()]},theme);assert(palette.every(c=>c.startsWith('#')));
+  const lum=h=>{const x=h.match(/\w\w/g).map(c=>parseInt(c,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return .2126*x[0]+.7152*x[1]+.0722*x[2]};const l=palette.map(lum).sort((a,b)=>b-a);assert((l[0]+.05)/(l[1]+.05)>=4.5,theme);
+ }
+ console.log('PASS: compose, archive preservation, search, rename, pin, restore, six palette contrast checks');
+ }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
 MYAI_SOURCE_EOF
