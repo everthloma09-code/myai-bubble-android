@@ -20,10 +20,15 @@ jobs:
           npm install --no-save --ignore-scripts playwright@1.51.1
           node tests/ui-test.cjs
           node tests/stream-test.cjs
+          node tests/unread-test.cjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+      - name: Verify bubble behavior
+        run: |
+          javac -d /tmp/myai-behavior app/src/main/java/com/everth/aibubble/BubbleBehavior.java tests/BubbleBehaviorTest.java
+          java -cp /tmp/myai-behavior com.everth.aibubble.BubbleBehaviorTest
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -69,15 +74,15 @@ jobs:
           unset MYAI_SIGNING_BUNDLE
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.20.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.20.apk > deliverables/SIGNATURE.txt
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.21.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.21.apk > deliverables/SIGNATURE.txt
           grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
-          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.20.apk > deliverables/APKINFO.txt
-          grep -F "package: name='com.everth.myai' versionCode='20' versionName='0.20.0'" deliverables/APKINFO.txt
+          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.21.apk > deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='21' versionName='0.21.0'" deliverables/APKINFO.txt
           cd deliverables
-          sha256sum MyAI_Bubble_v0.20.apk > SHA256SUMS.txt
+          sha256sum MyAI_Bubble_v0.21.apk > SHA256SUMS.txt
       - name: Package source for offline backup
-        run: zip -q -r deliverables/MyAI_Android_Source_v0.20.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.21.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
       - uses: actions/upload-artifact@v4
         with:
           name: MyAI-Bubble-Android
@@ -87,4 +92,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.20.0 deliverables/MyAI_Bubble_v0.20.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.20.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.20.0" --notes "Smooth Experience: Gemini text streaming with Stop and bounded free-tier model fallback, local drafts, section replies, edit and resend, regenerate, compact controls, frame-coalesced drag and resize, saved window opacity and maximize geometry, recovery control and idle WebView pause. Existing signing and storage retained. Mocked UI and provider tests; on-device performance and real provider access still need validation."
+          gh release create v0.21.0 deliverables/MyAI_Bubble_v0.21.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.21.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.21.0" --notes "Persistent user-enabled bubble foreground service, bottom X drag-to-dismiss target with hover feedback, unread mint response dot and ongoing notification, optional dot setting. Explicit dismissal stops service until restarted, Android restrictions still apply. Prior storage and permanent signing retained. Physical phone testing pending."
