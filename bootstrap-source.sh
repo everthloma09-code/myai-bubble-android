@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 20
-        versionName '0.20.0'
+        versionCode 21
+        versionName '0.21.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -79,7 +79,7 @@ cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
     <activity android:name=".AttachmentActivity" android:exported="false" />
     <activity android:name=".PhotoStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
     <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
-    <service android:name=".BubbleService" android:exported="false" android:foregroundServiceType="specialUse">
+    <service android:name=".BubbleService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled draggable floating assistant launcher"/>
     </service>
   </application>
@@ -289,6 +289,8 @@ cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
     window.removeEventListener("message",onChannel);
     port=event.ports[0];
     window.myaiNativeAction=(action,value="")=>["copy","share","attach","photos"].includes(action)&&navigator.userActivation?.isActive?call(action,value):Promise.reject(Error("Unsupported action"));
+    // One narrowly scoped, content-free signal; no API key or conversation text.
+    window.myaiNotifyResponseReady=()=>call("response_ready","");
     port.onmessage=function(e){
       try{
         const value=JSON.parse(e.data), request=pending.get(value.id);
@@ -297,6 +299,7 @@ cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
         if(value.ok)request.resolve(value);else request.reject(Error("Secure storage failed"));
       }catch(error){}
     };
+    window.myaiFlushResponseNotice?.();
     try {
       const loaded=await call("load");
       let value=loaded.key||"";
@@ -866,6 +869,33 @@ window.fetch=function(input,init){
 };
 })();
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/assets/overlay-unread.js)"
+cat > app/src/main/assets/overlay-unread.js <<'MYAI_SOURCE_EOF'
+(function(){
+'use strict';
+if(window.myaiUnreadV21)return;
+const chat=document.getElementById('chat');if(!chat)return;
+window.myaiUnreadV21=true;
+let pending=false,sending=false;
+function newest(){return [...chat.querySelectorAll('.msg.user,.msg.assistant')].at(-1);}
+function signature(node){return node?node.classList.contains('user')?'user':'assistant':'';}
+let previousRole=signature(newest());
+// Initial history is a baseline. Only a newly completed assistant response
+// following a user message can notify; rendering old history never does.
+function flush(){
+ if(!pending||sending||typeof window.myaiNotifyResponseReady!=='function')return;
+ pending=false;sending=true;
+ Promise.resolve(window.myaiNotifyResponseReady()).then(()=>{sending=false;if(pending)flush();},()=>{sending=false;pending=true;});
+}
+window.myaiFlushResponseNotice=flush;
+function inspect(){
+ const role=signature(newest());
+ if(role==='assistant'&&previousRole==='user'){pending=true;flush();}
+ previousRole=role;
+}
+new MutationObserver(inspect).observe(chat,{childList:true});
+})();
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/AttachmentActivity.java)"
 cat > app/src/main/java/com/everth/aibubble/AttachmentActivity.java <<'MYAI_SOURCE_EOF'
 package com.everth.aibubble;
@@ -907,6 +937,26 @@ public final class AttachmentActivity extends Activity {
     }
 }
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleBehavior.java)"
+cat > app/src/main/java/com/everth/aibubble/BubbleBehavior.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+
+/** Pure geometry and decision helpers; tested without a device. */
+final class BubbleBehavior {
+    private BubbleBehavior() {}
+    static boolean hit(float bubbleX,float bubbleY,float targetX,float targetY,float radius){
+        if(radius<=0)return false;
+        double dx=bubbleX-targetX,dy=bubbleY-targetY;
+        return dx*dx+dy*dy<=radius*radius;
+    }
+    static boolean shouldStart(boolean explicitStart,boolean enabled,boolean overlayAllowed){
+        return overlayAllowed&&(explicitStart||enabled);
+    }
+    static boolean markUnread(boolean panelOpen,boolean indicatorEnabled){
+        return !panelOpen&&indicatorEnabled;
+    }
+}
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/java/com/everth/aibubble/BubbleService.java)"
 cat > app/src/main/java/com/everth/aibubble/BubbleService.java <<'MYAI_SOURCE_EOF'
 package com.everth.aibubble;
@@ -933,7 +983,24 @@ public final class BubbleService extends Service {
     static volatile boolean running=false;
     static final String CHANNEL="myai_bubble";
     private WindowManager manager;
-    private ImageView bubble;
+    private BubbleIcon bubble;
+    private boolean unread;
+    private LinearLayout dismissTarget;
+    private TextView dismissSymbol,dismissLabel;
+    private WindowManager.LayoutParams dismissParams;
+    private boolean dismissArmed;
+    private String updateVersion;
+    private final class BubbleIcon extends android.widget.ImageView {
+        private final android.graphics.Paint badgePaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        BubbleIcon(){super(BubbleService.this);}
+        @Override protected void onDraw(android.graphics.Canvas c){
+            super.onDraw(c);
+            if(!unread||!prefs().getBoolean("unread_indicator",true))return;
+            float d=Math.min(getWidth(),getHeight()),r=Math.max(dp(5),d*.085f),x=d*.76f,y=d*.24f;
+            badgePaint.setColor(0xff1d2527);c.drawCircle(x,y,r+dp(2),badgePaint);
+            badgePaint.setColor(0xffb9f4d8);c.drawCircle(x,y,r,badgePaint);
+        }
+    }
     private WindowManager.LayoutParams params;
     private FrameLayout panel;
     private WebView chat;
@@ -962,7 +1029,7 @@ public final class BubbleService extends Service {
             UpdateManager.check(BubbleService.this,(release,error)->{
                 if(running&&release!=null){
                     NotificationManager nm=getSystemService(NotificationManager.class);
-                    nm.notify(10,notification("MyAI "+release.version+" available. Tap to update."));
+                    updateVersion=release.version;refreshNotification();
                 }
             });
             updateHandler.postDelayed(this,6L*60*60*1000);
@@ -999,29 +1066,46 @@ public final class BubbleService extends Service {
         bubble.setAlpha(Math.max(.4f,Math.min(1f,prefs().getInt("opacity",MainActivity.DEFAULT_OPACITY)/100f)));
         clamp();
     }
+    private void refreshNotification(){
+        if(!running)return;
+        String message=unread?"New MyAI response ready. Tap the bubble to read it.":updateVersion!=null?"MyAI "+updateVersion+" available. Tap to update.":"Tap the bubble to chat over your apps.";
+        try{getSystemService(NotificationManager.class).notify(10,notification(message));}catch(Exception ignored){}
+    }
+    private void setUnread(boolean value){
+        if(unread==value)return;unread=value;prefs().edit().putBoolean("unread_response",value).apply();
+        if(bubble!=null){bubble.setContentDescription(value?"Open MyAI assistant. New response ready.":"Open MyAI assistant");bubble.invalidate();}
+        refreshNotification();
+    }
+    private void stopBubble(){
+        prefs().edit().putBoolean("bubble_enabled",false).apply();
+        removeDismissTarget();stopSelf();
+    }
     private Notification notification(String message){
         int piFlags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),piFlags);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BubbleService.class).setAction("STOP"),piFlags);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("MyAI bubble is active").setContentText(message)
-            .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop bubble",stop).build()).build();
+            .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop bubble",stop).build()).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(intent!=null&&"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
-        if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&"STOP".equals(intent.getAction())){stopBubble();return START_NOT_STICKY;}
+        boolean explicit=intent!=null&&(intent.getAction()==null||"START".equals(intent.getAction()));
+        if(!BubbleBehavior.shouldStart(explicit,prefs().getBoolean("bubble_enabled",false),Settings.canDrawOverlays(this))){stopBubble();return START_NOT_STICKY;}
+        if(explicit)prefs().edit().putBoolean("bubble_enabled",true).apply();
         if(bubble!=null){
-            try{style();manager.updateViewLayout(bubble,params);applyCharcoal(chat);}catch(Exception e){stopSelf();}
-            return START_NOT_STICKY;
+            try{style();manager.updateViewLayout(bubble,params);applyCharcoal(chat);if(!prefs().getBoolean("unread_indicator",true))setUnread(false);bubble.invalidate();}catch(Exception e){stopBubble();return START_NOT_STICKY;}
+            return START_STICKY;
         }
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,"MyAI floating bubble",NotificationManager.IMPORTANCE_LOW));
-        Notification n=notification("Tap the bubble to chat over your apps.");
+        unread=prefs().getBoolean("unread_response",false)&&prefs().getBoolean("unread_indicator",true);
+        Notification n=notification(unread?"New MyAI response ready. Tap the bubble to read it.":"Tap the bubble to chat over your apps.");
         try{
             if(Build.VERSION.SDK_INT>=34)startForeground(10,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(10,n);
             manager=getSystemService(WindowManager.class);
-            bubble=new ImageView(this);bubble.setImageResource(R.drawable.orb);bubble.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            bubble.setContentDescription("Open MyAI assistant");bubble.setClickable(true);
+            bubble=new BubbleIcon();bubble.setImageResource(R.drawable.orb);bubble.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            bubble.setContentDescription(unread?"Open MyAI assistant. New response ready.":"Open MyAI assistant");bubble.setClickable(true);
             android.graphics.drawable.GradientDrawable circle=new android.graphics.drawable.GradientDrawable();
             circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);circle.setColor(0xff22272b);
             bubble.setBackground(circle);bubble.setClipToOutline(true);bubble.setElevation(dp(8));
@@ -1032,25 +1116,65 @@ public final class BubbleService extends Service {
                 int sx,sy;float tx,ty;boolean moved;
                 public boolean onTouch(View view,MotionEvent event){
                     switch(event.getActionMasked()){
-                        case MotionEvent.ACTION_DOWN:if(snapAnimator!=null)snapAnimator.cancel();sx=params.x;sy=params.y;tx=event.getRawX();ty=event.getRawY();moved=false;return true;
+                        case MotionEvent.ACTION_DOWN:if(snapAnimator!=null)snapAnimator.cancel();removeDismissTarget();sx=params.x;sy=params.y;tx=event.getRawX();ty=event.getRawY();moved=false;return true;
                         case MotionEvent.ACTION_MOVE:
                             float dx=event.getRawX()-tx,dy=event.getRawY()-ty;
-                            if(Math.abs(dx)+Math.abs(dy)>dp(6))moved=true;
+                            if(!moved&&Math.abs(dx)+Math.abs(dy)>dp(6)){moved=true;showDismissTarget();}
                             if(moved){
                                 params.x=sx+(int)dx;params.y=sy+(int)dy;clamp();
-                                scheduleBubbleFrame();
+                                scheduleBubbleFrame();updateDismissTarget();
                             }return true;
                         case MotionEvent.ACTION_UP:
-                            if(moved)snapBubble();else view.performClick();
+                            if(moved){
+                                params.x=sx+Math.round(event.getRawX()-tx);params.y=sy+Math.round(event.getRawY()-ty);clamp();
+                                updateDismissTarget();
+                                boolean dismiss=dismissArmed;removeDismissTarget();
+                                if(dismiss){params.x=sx;params.y=sy;clamp();rememberBubble();stopBubble();}
+                                else snapBubble();
+                            }else {removeDismissTarget();view.performClick();}
                             return true;
-                        case MotionEvent.ACTION_CANCEL:if(moved)rememberBubble();return true;
+                        case MotionEvent.ACTION_CANCEL:removeDismissTarget();if(moved){scheduleBubbleFrame();rememberBubble();}return true;
                     }return false;
                 }
             });
             bubble.setOnClickListener(view->showChat());
             manager.addView(bubble,params);running=true;updateHandler.post(checkForUpdate);
-        }catch(Exception e){Toast.makeText(this,"Android could not show the floating bubble.",Toast.LENGTH_LONG).show();stopSelf();}
-        return START_NOT_STICKY;
+        }catch(Exception e){Toast.makeText(this,"Android could not show the floating bubble.",Toast.LENGTH_LONG).show();stopBubble();return START_NOT_STICKY;}
+        return START_STICKY;
+    }
+    private void showDismissTarget(){
+        if(dismissTarget!=null||manager==null)return;
+        int[] bounds=availableSize();
+        dismissTarget=new LinearLayout(this);dismissTarget.setOrientation(LinearLayout.VERTICAL);dismissTarget.setGravity(Gravity.CENTER_HORIZONTAL);
+        dismissTarget.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        dismissSymbol=new TextView(this);dismissSymbol.setText("×");dismissSymbol.setTextSize(32);dismissSymbol.setGravity(Gravity.CENTER);dismissSymbol.setTextColor(0xffedf1f0);
+        dismissLabel=new TextView(this);dismissLabel.setText("Drag here to close");dismissLabel.setTextSize(12);dismissLabel.setTextColor(0xfff1f4f2);dismissLabel.setGravity(Gravity.CENTER);
+        dismissLabel.setBackground(background(0xff202729,12));dismissLabel.setPadding(dp(7),dp(3),dp(7),dp(3));
+        dismissTarget.addView(dismissSymbol,new LinearLayout.LayoutParams(dp(60),dp(60)));
+        LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(-2,dp(26));labelParams.topMargin=dp(3);dismissTarget.addView(dismissLabel,labelParams);
+        dismissParams=new WindowManager.LayoutParams(dp(164),dp(90),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT);
+        dismissParams.gravity=Gravity.TOP|Gravity.LEFT;dismissParams.alpha=.78f;
+        dismissParams.x=Math.max(0,(bounds[0]-dismissParams.width)/2);dismissParams.y=Math.max(0,bounds[1]-dismissParams.height-dp(10));
+        dismissArmed=false;paintDismissTarget(false);
+        try{manager.addView(dismissTarget,dismissParams);}catch(Exception ignored){dismissTarget=null;dismissParams=null;}
+    }
+    private void paintDismissTarget(boolean armed){
+        if(dismissSymbol==null)return;
+        android.graphics.drawable.GradientDrawable d=background(armed?0xff8e393e:0xff30383b,30);
+        d.setStroke(dp(2),armed?0xfff2aab0:0xffc6d3d1);dismissSymbol.setBackground(d);
+        dismissLabel.setText(armed?"Release to close":"Drag here to close");
+    }
+    private void updateDismissTarget(){
+        if(dismissTarget==null||dismissParams==null)return;
+        float bx=params.x+params.width/2f,by=params.y+params.height/2f;
+        float tx=dismissParams.x+dismissParams.width/2f,ty=dismissParams.y+dp(30);
+        boolean armed=BubbleBehavior.hit(bx,by,tx,ty,dp(39));
+        if(armed!=dismissArmed){dismissArmed=armed;paintDismissTarget(armed);if(armed&&bubble!=null)bubble.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
+    }
+    private void removeDismissTarget(){
+        if(dismissTarget!=null&&manager!=null)try{manager.removeView(dismissTarget);}catch(Exception ignored){}
+        dismissTarget=null;dismissSymbol=null;dismissLabel=null;dismissParams=null;dismissArmed=false;
     }
     private void scheduleBubbleFrame(){
         if(bubbleFramePending||bubble==null)return;bubbleFramePending=true;
@@ -1058,7 +1182,7 @@ public final class BubbleService extends Service {
     }
     private void rememberBubble(){prefs().edit().putInt("x",params.x).putInt("y",params.y).apply();}
     private void snapBubble(){
-        if(!prefs().getBoolean("snap_edge",true)){rememberBubble();return;}
+        if(!prefs().getBoolean("snap_edge",true)){scheduleBubbleFrame();rememberBubble();return;}
         int edge=Math.max(0,availableSize()[0]-params.width);
         int target=params.x<edge/2?0:edge;
         if(!android.animation.ValueAnimator.areAnimatorsEnabled()||params.x==target){params.x=target;clamp();scheduleBubbleFrame();rememberBubble();return;}
@@ -1207,6 +1331,8 @@ public final class BubbleService extends Service {
                                     view.evaluateJavascript("window.myaiAttachText && window.myaiAttachText("+org.json.JSONObject.quote(name)+","+org.json.JSONObject.quote(value)+")",null);
                                 };
                                 startActivity(new Intent(BubbleService.this,AttachmentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }else if("response_ready".equals(action)){
+                                if(BubbleBehavior.markUnread(panelOpen,prefs().getBoolean("unread_indicator",true)))setUnread(true);
                             }else if("photos".equals(action)){
                                 if(!panelOpen)throw new IllegalArgumentException();
                                 hideChat();startActivity(new Intent(BubbleService.this,PhotoStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -1255,7 +1381,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.20");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.21");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -1277,6 +1403,7 @@ public final class BubbleService extends Service {
                 w.evaluateJavascript(readAsset("overlay-layout.js",""),null);
                 w.evaluateJavascript(readAsset("overlay-stream.js",""),null);
                 w.evaluateJavascript(readAsset("overlay-polish.js",""),null);
+                w.evaluateJavascript(readAsset("overlay-unread.js",""),null);
                 connectCredentialVault(w);
             }
         });
@@ -1435,7 +1562,7 @@ public final class BubbleService extends Service {
             });
             manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
             panel.setAlpha(Math.max(.85f,Math.min(1f,prefs().getInt("panel_opacity",100)/100f)));
-            chat.onResume();applyCharcoal(chat);
+            chat.onResume();applyCharcoal(chat);setUnread(false);
             panel.requestApplyInsets();panel.requestFocus();
         }catch(Exception e){hideChat();Toast.makeText(this,"Unable to open floating chat. Try again.",Toast.LENGTH_LONG).show();}
     }
@@ -1452,12 +1579,18 @@ public final class BubbleService extends Service {
         }
         panelOpen=false;imeBottom=0;if(bubble!=null)bubble.setVisibility(View.VISIBLE);
     }
+    @Override public void onTaskRemoved(Intent rootIntent){
+        // Removing the main activity task is not an explicit stop request.
+        // The user-enabled foreground service continues; Android controls any restart.
+        super.onTaskRemoved(rootIntent);
+    }
     @Override public void onConfigurationChanged(Configuration configuration){
         super.onConfigurationChanged(configuration);
+        removeDismissTarget();
         if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){imeBottom=0;applyPanelGeometry();panel.requestApplyInsets();}}catch(Exception e){stopSelf();}
     }
     @Override public void onDestroy(){
-        running=false;updateHandler.removeCallbacks(checkForUpdate);if(snapAnimator!=null)snapAnimator.cancel();hideChat();
+        running=false;removeDismissTarget();updateHandler.removeCallbacks(checkForUpdate);if(snapAnimator!=null)snapAnimator.cancel();hideChat();
         AttachmentActivity.receiver=null;closeCredentialPort();
         if(chat!=null){try{chat.stopLoading();chat.destroy();}catch(Exception ignored){}chat=null;}
         panel=null;
@@ -1635,9 +1768,9 @@ public final class MainActivity extends Activity {
     private void launchBubble(){
         if(!Settings.canDrawOverlays(this))return;
         try{
-            startForegroundService(new Intent(this,BubbleService.class));
+            startForegroundService(new Intent(this,BubbleService.class).setAction("START"));
             status.postDelayed(this::updateStatus,800);
-            Toast.makeText(this,"Drag the bubble or tap it to chat over other apps.",Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,"Tap to chat. Drag to the bottom X to dismiss.",Toast.LENGTH_SHORT).show();
         }catch(Exception e){Toast.makeText(this,"Android could not start the bubble. Check permissions and try again.",Toast.LENGTH_LONG).show();}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
@@ -1665,7 +1798,7 @@ public final class MainActivity extends Activity {
         }));
         stack.addView(text("Select MyAI in Android settings and allow display over other apps. Return here afterward.",14,0xffbfc5c3));
         start=button("2. Start floating bubble",true,this::startBubble);stack.addView(start);
-        stack.addView(button("Stop bubble",false,()->{stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
+        stack.addView(button("Stop bubble",false,()->{prefs.edit().putBoolean("bubble_enabled",false).apply();stopService(new Intent(this,BubbleService.class));status.postDelayed(this::updateStatus,300);}));
         stack.addView(button("Open full MyAI in browser",false,()->{try{startActivity(assistantIntent());}catch(Exception e){Toast.makeText(this,"No browser available.",Toast.LENGTH_LONG).show();}}));
         stack.addView(button("Photo studio",true,()->startActivity(new Intent(this,PhotoStudioActivity.class))));
         stack.addView(text("App updates",20,0xffe8e9e7));
@@ -1693,6 +1826,8 @@ public final class MainActivity extends Activity {
         });
         Switch snap=new Switch(this);snap.setText("Snap floating bubble to nearest screen edge");snap.setTextColor(0xffe8e9e7);snap.setChecked(prefs.getBoolean("snap_edge",true));
         snap.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("snap_edge",checked).apply());stack.addView(snap);
+        Switch badge=new Switch(this);badge.setText("Show new response dot on the bubble");badge.setTextColor(0xffe8e9e7);badge.setChecked(prefs.getBoolean("unread_indicator",true));
+        badge.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("unread_indicator",checked).apply();refreshBubble();});stack.addView(badge);
         stack.addView(text("Floating bubble design",16,0xffd6dad7));
         stack.addView(text("Choose a design. Changes apply immediately.",14,0xffbfc5c3));
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.VERTICAL);
@@ -1733,7 +1868,7 @@ public final class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){refreshBubble();}
         });
         stack.addView(button("Reset bubble position",false,()->{prefs.edit().remove("x").remove("y").apply();refreshBubble();}));
-        stack.addView(text("Drag the bubble to move • Tap to open chat • Drag the chat header to move it • Drag the Resize handle to adjust its size • Tap Resize to reset the window.",14,0xffbfc5c3));
+        stack.addView(text("The bubble stays active when you close MyAI. Drag it onto the bottom × and release to stop it. A mint dot means a new response is ready. Tap the bubble to read it. Android force stop and some battery restrictions can still stop the service.",14,0xffbfc5c3));
         stack.addView(text("Privacy: MyAI Bubble does not read or record other apps. The floating chat uses an embedded web view, not Chrome. Its history and settings are separate from your browser. Some protected screens may hide overlays.",14,0xffbfc5c3));
         setContentView(scroll);updateStatus();checkUpdates();
     }
@@ -2136,6 +2271,27 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = 'MyAIBubble'
 include ':app'
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname tests/BubbleBehaviorTest.java)"
+cat > tests/BubbleBehaviorTest.java <<'MYAI_SOURCE_EOF'
+package com.everth.aibubble;
+final class BubbleBehaviorTest {
+    static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
+    public static void main(String[] args){
+        check(BubbleBehavior.hit(180,670,180,670,39),"center hit");
+        check(BubbleBehavior.hit(210,690,180,670,39),"inside radius");
+        check(!BubbleBehavior.hit(220,670,180,670,39),"outside radius");
+        check(!BubbleBehavior.hit(0,0,180,670,39),"not accidentally dismissed");
+        check(BubbleBehavior.shouldStart(true,false,true),"explicit activation");
+        check(BubbleBehavior.shouldStart(false,true,true),"eligible sticky restart");
+        check(!BubbleBehavior.shouldStart(false,false,true),"explicitly dismissed stays stopped");
+        check(!BubbleBehavior.shouldStart(true,true,false),"permission revoked");
+        check(BubbleBehavior.markUnread(false,true),"hidden chat receives badge");
+        check(!BubbleBehavior.markUnread(true,true),"visible chat no badge");
+        check(!BubbleBehavior.markUnread(false,false),"indicator disabled");
+        System.out.println("PASS: drop geometry, sticky activation, dismissal, permission, unread visibility");
+    }
+}
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname tests/stream-test.cjs)"
 cat > tests/stream-test.cjs <<'MYAI_SOURCE_EOF'
 const {chromium}=require('playwright');
@@ -2269,6 +2425,35 @@ const base=path.resolve(__dirname,'../app/src/main/assets');
   const lum=h=>{const x=h.match(/\w\w/g).map(c=>parseInt(c,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return .2126*x[0]+.7152*x[1]+.0722*x[2]};const l=palette.map(lum).sort((a,b)=>b-a);assert((l[0]+.05)/(l[1]+.05)>=4.5,theme);
  }
  console.log('PASS: response replies, cancel, saved drafts, edit and resend, regenerate, section reply, compose, archive preservation, search, rename, pin, restore, six palette contrast checks');
+ }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname tests/unread-test.cjs)"
+cat > tests/unread-test.cjs <<'MYAI_SOURCE_EOF'
+const {chromium}=require('playwright'),assert=require('assert/strict'),fs=require('fs'),path=require('path');
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ try{
+  const p=await b.newPage();
+  await p.setContent('<main id="chat"><article class="msg user">Old question</article><article class="msg assistant">Old reply</article></main>');
+  await p.addScriptTag({content:fs.readFileSync(path.resolve(__dirname,'../app/src/main/assets/overlay-unread.js'),'utf8')});
+  await p.evaluate(()=>{window.count=0;window.render=(role,text)=>{let n=document.createElement('article');n.className='msg '+role;n.textContent=text;document.querySelector('#chat').append(n)};window.myaiNotifyResponseReady=async()=>{window.count++};window.myaiFlushResponseNotice()});
+  assert.equal(await p.evaluate(()=>window.count),0,'restored history must not trigger a dot');
+  await p.evaluate(()=>window.render('user','New question'));
+  await p.evaluate(()=>{let n=document.createElement('div');n.className='myai-live-response';n.textContent='Thinking';document.querySelector('#chat').append(n)});
+  assert.equal(await p.evaluate(()=>window.count),0,'streaming placeholder is not complete');
+  await p.evaluate(()=>window.render('assistant','New answer'));
+  await p.waitForFunction(()=>window.count===1);
+  await p.evaluate(()=>{const c=document.querySelector('#chat');c.replaceChildren(...[...c.children].map(x=>x.cloneNode(true)))});
+  assert.equal(await p.evaluate(()=>window.count),1,'same rendered answer must not duplicate signal');
+  await p.evaluate(()=>{delete window.myaiNotifyResponseReady;window.render('user','Next question')});
+  await p.evaluate(()=>window.render('assistant','Next answer'));
+  assert.equal(await p.evaluate(()=>window.count),1);
+  await p.evaluate(()=>{window.myaiNotifyResponseReady=async()=>{window.count++};window.myaiFlushResponseNotice()});
+  await p.waitForFunction(()=>window.count===2);
+  await p.evaluate(()=>window.myaiFlushResponseNotice());
+  assert.equal(await p.evaluate(()=>window.count),2);
+  console.log('PASS: restored history ignored, response completion only, no duplicate render notice, queued readiness signal and flush');
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
 MYAI_SOURCE_EOF
