@@ -74,15 +74,15 @@ jobs:
           unset MYAI_SIGNING_BUNDLE
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.22.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.22.apk > deliverables/SIGNATURE.txt
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.23.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.23.apk > deliverables/SIGNATURE.txt
           grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
-          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.22.apk > deliverables/APKINFO.txt
-          grep -F "package: name='com.everth.myai' versionCode='22' versionName='0.22.0'" deliverables/APKINFO.txt
+          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.23.apk > deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='23' versionName='0.23.0'" deliverables/APKINFO.txt
           cd deliverables
-          sha256sum MyAI_Bubble_v0.22.apk > SHA256SUMS.txt
+          sha256sum MyAI_Bubble_v0.23.apk > SHA256SUMS.txt
       - name: Package source for offline backup
-        run: zip -q -r deliverables/MyAI_Android_Source_v0.22.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.23.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
       - uses: actions/upload-artifact@v4
         with:
           name: MyAI-Bubble-Android
@@ -92,4 +92,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.22.0 deliverables/MyAI_Bubble_v0.22.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.22.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.22.0" --notes "Charcoal refinements, selectable spacing and system theme, new bubble colors, reduced motion, thinking ring, optional vibration, saved responses and conversation folders, connection recovery for failed page loads. Prior signing and storage retained. Device performance and provider access require phone validation."
+          gh release create v0.23.0 deliverables/MyAI_Bubble_v0.23.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.23.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.23.0" --notes "Custom conversation folders, normalized search and matching message previews, named bookmarks, persistent folder metadata, existing history and signing retained. Automated tests included; real device testing pending."
