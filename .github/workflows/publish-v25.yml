@@ -1,0 +1,49 @@
+name: Publish verified MyAI v0.25
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/publish-v25.yml
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b1ae1313b8bcc837d818ce5b33d7a9faf6df219b
+      - name: Require successful exact candidate test run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/everthloma09-code/myai-bubble-android/actions/runs/52198067025 > /tmp/myai-run.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/myai-run.json'))
+          assert r['head_sha']=='b1ae1313b8bcc837d818ce5b33d7a9faf6df219b'
+          assert r['conclusion']=='success' and r['status']=='completed'
+          assert r['path'].split('@',1)[0]=='.github/workflows/candidate-v25-r3.yml'
+          PY
+          gh run download 52198067025 --name MyAI-v25-candidate --dir deliverables
+          cd deliverables
+          sha256sum -c SHA256SUMS.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' SIGNATURE.txt
+          grep -F "package: name='com.everth.myai' versionCode='25' versionName='0.25.0'" APKINFO.txt
+          mv MyAI_Bubble_v0.25_candidate.apk MyAI_Bubble_v0.25.apk
+          mv MyAI_Android_Source_v0.25_candidate.zip MyAI_Android_Source_v0.25.zip
+          mv MyAI_Web_v0.25_candidate.zip MyAI_Web_v0.25.zip
+          sha256sum MyAI_Bubble_v0.25.apk > SHA256SUMS.txt
+      - name: Include configuration checklist from verified source
+        run: |
+          bash bootstrap-v25-r3.sh
+          cp GOOGLE_DRIVE_SETUP.md deliverables/
+          zip -q -j deliverables/MyAI_Android_Source_v0.25.zip GOOGLE_DRIVE_SETUP.md
+      - name: Publish exact tested bytes with documented limitations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.25.0 deliverables/MyAI_Bubble_v0.25.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.25.zip deliverables/MyAI_Web_v0.25.zip deliverables/GOOGLE_DRIVE_SETUP.md --target b1ae1313b8bcc837d818ce5b33d7a9faf6df219b --title "MyAI Bubble 0.25.0" --notes "Encrypted manual backup and non-destructive merge; optional Google Drive synchronization OFF by default, drive.file only, editable public client ID, no client secret, confirmation before every upload. Existing Android app identity and permanent certificate preserved. Automated browser, cryptography, mocked Drive and Android API 35 upgrade checks passed. Live Google authorization and cross-device synchronization require personal Google Cloud configuration and remain unverified. Physical phone and iPhone tests pending. Existing saved preferences are retained when preference import is unchecked; previously unset preferences may be initialized from a backup. A stricter opt-out is in the v1.0 candidate. The web companion source is provided separately; public web deployment is not asserted. Free quotas and device limitations apply."
