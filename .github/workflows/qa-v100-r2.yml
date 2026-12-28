@@ -1,0 +1,309 @@
+name: MyAI v1.0 WebView retest
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/qa-v100-r2.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    name: Android API ${{ matrix.api }} / ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 35
+            mode: webview
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Download immutable signed candidate and previous stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/myai-stable deliverables
+          gh run download 52198552948 --name MyAI-v100-candidate --dir deliverables
+          (cd deliverables && sha256sum -c SHA256SUMS.txt)
+          grep -F "package: name='com.everth.myai' versionCode='100' versionName='1.0.0'" deliverables/APKINFO.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          gh release download v0.25.0 --pattern MyAI_Bubble_v0.25.apk --pattern SHA256SUMS.txt --dir /tmp/myai-stable
+          (cd /tmp/myai-stable && sha256sum -c SHA256SUMS.txt)
+          echo '40190d2a3e8feb5bc3e6f3c8d465677f4c50300fcb23ff22421707f3e2b23bd1  /tmp/myai-stable/MyAI_Bubble_v0.25.apk' | sha256sum -c -
+      - name: Install official Android emulator
+        shell: bash
+        run: |
+          export ANDROID_HOME="$RUNNER_TEMP/myai-emulator-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl --fail --location --retry 3 --proto '=https' https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          TOOL="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$TOOL" --sdk_root="$ANDROID_HOME" --licenses
+          set -o pipefail
+          "$TOOL" --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-${{ matrix.api }};google_apis;x86_64"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Prepare isolated UI tests
+        shell: bash
+        run: |
+          cat > /tmp/myai-basic.sh <<'MYAI_SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Isolated emulator only: never run this script on the owner's phone.
+          ADB="${ANDROID_HOME}/platform-tools/adb"
+          STABLE="$1"
+          CANDIDATE="$2"
+          PKG=com.everth.myai
+          MAIN="$PKG/com.everth.aibubble.MainActivity"
+          "$ADB" wait-for-device
+          for n in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+          test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$ADB" shell input keyevent 82
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
+          "$ADB" install "$STABLE"
+          "$ADB" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+          "$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+          "$ADB" shell am start -W -n "$MAIN"
+          dump() { "$ADB" shell uiautomator dump /sdcard/myai-test.xml >/dev/null; "$ADB" pull /sdcard/myai-test.xml /tmp/myai-test.xml >/dev/null; }
+          tap_text() {
+            local name="$1" coords
+            dump
+            coords=$(python3 - "$name" <<'PY'
+          import sys, xml.etree.ElementTree as E, re
+          r=E.parse('/tmp/myai-test.xml').getroot()
+          for n in r.iter('node'):
+           if n.get('text')==sys.argv[1]:
+            bounds=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+            if len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]:
+             print((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
+             break
+          PY
+          )
+            [ -n "$coords" ] || return 1
+            "$ADB" shell input tap $coords
+          }
+          scroll_to_tap() {
+            local name="$1"
+            for attempt in $(seq 1 12); do
+              if tap_text "$name"; then return 0; fi
+              "$ADB" shell input swipe 200 750 200 250 450
+              sleep 1
+            done
+            echo "Missing UI control: $name" >&2; return 1
+          }
+          scroll_to_text() {
+            local name="$1"
+            for attempt in $(seq 1 12); do
+              dump
+              if python3 - "$name" <<'PY'
+          import sys, xml.etree.ElementTree as E
+          sys.exit(not any(n.get('text')==sys.argv[1] for n in E.parse('/tmp/myai-test.xml').iter('node')))
+          PY
+              then return 0; fi
+              "$ADB" shell input swipe 200 750 200 250 450
+              sleep 1
+            done
+            echo "Missing expected UI text: $name" >&2; return 1
+          }
+          sleep 2
+          scroll_to_tap 'Choose chat theme'
+          sleep 1
+          tap_text 'Ocean night'
+          sleep 1
+          scroll_to_text 'Current: Ocean night'
+          before=$("$ADB" shell dumpsys package "$PKG" | grep -m1 'firstInstallTime=' | tr -d '\r')
+          test -n "$before"
+          "$ADB" shell am force-stop "$PKG"
+          "$ADB" install -r "$CANDIDATE"
+          after=$("$ADB" shell dumpsys package "$PKG" | grep -m1 'firstInstallTime=' | tr -d '\r')
+          test "$before" = "$after"
+          "$ADB" shell dumpsys package "$PKG" | grep 'versionCode=100'
+          "$ADB" shell appops get "$PKG" SYSTEM_ALERT_WINDOW | grep -i allow
+          "$ADB" shell am start -W -n "$MAIN"
+          sleep 2
+          scroll_to_text 'Current: Ocean night'
+          "$ADB" shell am force-stop "$PKG"
+          "$ADB" shell am start -W -n "$MAIN"
+          sleep 2
+          scroll_to_tap '2. Start floating bubble'
+          sleep 3
+          "$ADB" shell dumpsys activity services "$PKG" | grep 'BubbleService'
+          "$ADB" shell input keyevent 3
+          sleep 2
+          "$ADB" shell dumpsys activity services "$PKG" | grep 'BubbleService'
+          echo 'PASS: signed APK upgrade, first install identity, overlay permission and native appearance persisted; bubble service launched and stayed registered after Home. Emulator only.'
+          MYAI_SCRIPT
+          cat > /tmp/myai-webview.sh <<'MYAI_SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Disposable emulator only. Never use an existing phone or real API key.
+          ADB="${ANDROID_HOME}/platform-tools/adb"
+          PKG=com.everth.myai
+          MAIN="$PKG/com.everth.aibubble.MainActivity"
+          STABLE="$1"; CANDIDATE="$2"
+          echo "Starting synthetic overlay migration test"
+          DRAFT='MyAI QA unsent draft'; CHAT='MyAI QA synthetic history'
+          # No real provider credentials are used, and the chat is sent only in On device mode.
+          "$ADB" wait-for-device
+          for t in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+          test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$ADB" shell input keyevent 82
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
+          "$ADB" install "$STABLE"
+          "$ADB" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+          "$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+          "$ADB" shell am start -W -n "$MAIN"
+          dump(){
+            "$ADB" shell uiautomator dump /sdcard/myai-web-test.xml >/dev/null 2>&1 &&
+            "$ADB" pull /sdcard/myai-web-test.xml /tmp/myai-web-test.xml >/dev/null 2>&1
+          }
+          # Search actual accessibility text or content description; no guesswork or bypass on a missing control.
+          find_ui(){
+            local needle="$1" mode="${2:-exact}"
+            dump || return 1
+            python3 - "$needle" "$mode" <<'PY'
+          import sys,xml.etree.ElementTree as E,re
+          r=E.parse('/tmp/myai-web-test.xml').getroot()
+          needle,mode=sys.argv[1:]
+          matches=[]
+          for n in r.iter('node'):
+           vals=[n.get('text',''),n.get('content-desc','')]
+           if not any(v==needle if mode=='exact' else needle in v for v in vals):continue
+           b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+           if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
+            matches.append(((b[2]-b[0])*(b[3]-b[1]),(b[0]+b[2])//2,(b[1]+b[3])//2))
+          if matches:
+           _,x,y=min(matches);print(x,y);sys.exit(0)
+          sys.exit(1)
+          PY
+          }
+          wait_ui(){
+           local label="$1" mode="${2:-exact}" coords
+           for i in $(seq 1 20); do
+            if coords=$(find_ui "$label" "$mode"); then echo "$coords";return 0;fi
+            sleep 1
+           done
+           echo "Missing UI label: $label" >&2;return 1
+          }
+          tap_ui(){ local coords;echo "Tapping UI: $1" >&2;coords=$(wait_ui "$1" "${2:-exact}");"$ADB" shell input tap $coords; }
+          scroll_to(){
+           local label="$1" mode="${2:-exact}" coords
+           for i in $(seq 1 14); do
+            if coords=$(find_ui "$label" "$mode");then echo "Tapping scrolled UI: $label" >&2; "$ADB" shell input tap $coords;return 0;fi
+            # Swipe within the app's centered content area, not system navigation.
+            "$ADB" shell input swipe 500 1350 500 550 400;sleep 1
+           done
+           echo "Control not reachable: $label" >&2;return 1
+          }
+          open_chat(){
+           "$ADB" shell am start -W -n "$MAIN"
+           sleep 2
+           scroll_to '2. Start floating bubble'
+           sleep 2
+           "$ADB" shell input keyevent 3
+           sleep 2
+           # The collapsed non-focusable overlay is visible but excluded by uiautomator.
+           # Use the observed center in the identical disposable Pixel 2 API35 AVD.
+           "$ADB" shell wm size | grep -F '1080x1920'
+           "$ADB" shell dumpsys activity services "$PKG" | grep 'BubbleService'
+           "$ADB" shell input tap 116 725
+           wait_ui 'Open MyAI settings and appearance' >/dev/null
+          }
+          settings(){
+           tap_ui 'Open MyAI settings and appearance'
+           tap_ui 'Connection status'
+           scroll_to 'Open AI settings' contains
+          }
+          privacy(){
+           tap_ui 'Open MyAI settings and appearance'
+           tap_ui 'Privacy and backup'
+           wait_ui 'Encrypted backup' contains >/dev/null
+          }
+          # Real hosted app is loaded; no online AI calls. Wait for actual content.
+          open_chat
+          wait_ui 'Ask MyAI' contains >/dev/null
+          # Create a local-only conversation. No model download; local engine may report not loaded.
+          settings
+          scroll_to 'On device' exact
+          # Mode is selected before submitting synthetic text.
+          # The settings dialog remains open after choosing mode.
+          scroll_to 'Save settings'
+          sleep 1
+          # Confirm local-only mode before sending a test message.
+          tap_ui 'Open MyAI settings and appearance'
+          tap_ui 'Connection status'
+          wait_ui 'On device' contains >/dev/null
+          tap_ui 'Close'
+          tap_ui 'Ask MyAI' contains
+          "$ADB" shell input text 'MyAI%sQA%ssynthetic%shistory'
+          tap_ui 'Send message'
+          sleep 3
+          wait_ui "$CHAT" >/dev/null
+          settings
+          # A disposable synthetic value is saved, but never sent to any provider.
+          scroll_to 'Paste your free API key' contains
+          "$ADB" shell input text 'MYAI_TEST_ONLY_NOT_A_REAL_KEY'
+          "$ADB" shell input tap 500 160
+          scroll_to 'Save settings'
+          sleep 2
+          tap_ui 'Ask MyAI' contains
+          "$ADB" shell input text 'MyAI%sQA%sunsent%sdraft'
+          sleep 2
+          wait_ui "$DRAFT" >/dev/null
+          # Install signed candidate in place; local history, draft, and key should survive.
+          "$ADB" shell am force-stop "$PKG"
+          "$ADB" install -r "$CANDIDATE"
+          "$ADB" shell dumpsys package "$PKG" | grep 'versionCode=100'
+          open_chat
+          wait_ui "$DRAFT" >/dev/null
+          wait_ui "$CHAT" >/dev/null
+          tap_ui 'Open MyAI settings and appearance'
+          tap_ui 'Connection status'
+          wait_ui 'API key saved securely on this phone.' contains >/dev/null
+          tap_ui 'Close'
+          # Manual backup UI must be usable without OAuth; never connect or sync.
+          privacy
+          tap_ui 'Encrypted backup' contains
+          tap_ui 'Backup passphrase' contains
+          "$ADB" shell input text 'Synthetic%sbackup%spassphrase'
+          "$ADB" shell input tap 500 160
+          scroll_to 'Create encrypted backup'
+          wait_ui 'Encrypted backup ready.' contains >/dev/null
+          echo 'PASS: native WebView upgrade retained synthetic conversation, unsent draft, and vault state; encrypted backup generated without Drive OAuth. Emulator only.'
+          MYAI_SCRIPT
+      - name: Run isolated emulator and capture evidence
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MyAIQA -k "system-images;android-$API;google_apis;x86_64" -d pixel_2 --force
+          "$ANDROID_HOME/emulator/emulator" -avd MyAIQA -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 3072 > /tmp/myai-emulator.log 2>&1 &
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          mkdir -p qa-evidence
+          trap 'cp /tmp/myai-emulator.log qa-evidence/; "$ADB" shell dumpsys window windows > qa-evidence/windows.txt || true; "$ADB" logcat -d -t 400 > qa-evidence/logcat.txt || true; cp /tmp/myai*test.xml qa-evidence/ 2>/dev/null || true; "$ADB" exec-out screencap -p > qa-evidence/screen.png || true; "$ADB" emu kill || true' EXIT
+          timeout 700 bash "/tmp/myai-$MODE.sh" /tmp/myai-stable/MyAI_Bubble_v0.25.apk deliverables/MyAI_Bubble_v1.0_candidate.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QA-API${{ matrix.api }}-${{ matrix.mode }}
+          path: qa-evidence/
+          retention-days: 5
+          if-no-files-found: ignore
