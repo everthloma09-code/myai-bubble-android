@@ -19,6 +19,7 @@ jobs:
           for f in app/src/main/assets/*.js; do node --check "$f"; done
           npm install --no-save --ignore-scripts playwright@1.51.1
           node tests/ui-test.cjs
+          node tests/stream-test.cjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -68,15 +69,15 @@ jobs:
           unset MYAI_SIGNING_BUNDLE
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.19.apk "$PRIVATE/aligned.apk"
-          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.19.apk > deliverables/SIGNATURE.txt
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v0.20.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v0.20.apk > deliverables/SIGNATURE.txt
           grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
-          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.19.apk > deliverables/APKINFO.txt
-          grep -F "package: name='com.everth.myai' versionCode='19' versionName='0.19.0'" deliverables/APKINFO.txt
+          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v0.20.apk > deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='20' versionName='0.20.0'" deliverables/APKINFO.txt
           cd deliverables
-          sha256sum MyAI_Bubble_v0.19.apk > SHA256SUMS.txt
+          sha256sum MyAI_Bubble_v0.20.apk > SHA256SUMS.txt
       - name: Package source for offline backup
-        run: zip -q -r deliverables/MyAI_Android_Source_v0.19.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
+        run: zip -q -r deliverables/MyAI_Android_Source_v0.20.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests
       - uses: actions/upload-artifact@v4
         with:
           name: MyAI-Bubble-Android
@@ -86,4 +87,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.19.0 deliverables/MyAI_Bubble_v0.19.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.19.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.19.0" --notes "Reply directly to any assistant answer, with a removable quote preview and saved expandable quote in chat. Previous preferences, chat organizer and permanent signing identity retained. Automated conversation UI tests included; Android phone testing pending."
+          gh release create v0.20.0 deliverables/MyAI_Bubble_v0.20.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v0.20.zip --target "$GITHUB_SHA" --title "MyAI Bubble 0.20.0" --notes "Smooth Experience: Gemini text streaming with Stop and bounded free-tier model fallback, local drafts, section replies, edit and resend, regenerate, compact controls, frame-coalesced drag and resize, saved window opacity and maximize geometry, recovery control and idle WebView pause. Existing signing and storage retained. Mocked UI and provider tests; on-device performance and real provider access still need validation."
