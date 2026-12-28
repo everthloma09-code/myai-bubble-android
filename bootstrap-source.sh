@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 22
-        versionName '0.22.0'
+        versionCode 23
+        versionName '0.23.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -224,6 +224,9 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 .myai-saved-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;margin-top:8px}
 @media(prefers-reduced-motion:no-preference){:root:not([data-myai-motion="reduced"]) #myai-polish-dialog[open]{animation:myai-appear 140ms ease-out}@keyframes myai-appear{from{opacity:.6;transform:translateY(5px)}to{opacity:1;transform:none}}}
 :root[data-myai-motion="reduced"] *{animation-duration:0s!important;transition-duration:0s!important;scroll-behavior:auto!important}
+.myai-search-hit{margin:4px 0;padding:8px 10px;border-inline-start:2px solid var(--myai-accent);background:var(--myai-bg);border-radius:3px 8px 8px 3px;overflow-wrap:anywhere;font-size:13px}
+.myai-menu-list>details{padding:8px;border:1px solid var(--myai-border);border-radius:12px}
+.myai-menu-list>details[open]{display:grid;gap:6px}
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/assets/overlay-credentials.js)"
 cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
@@ -543,7 +546,7 @@ const $=id=>document.getElementById(id),chat=$('chat'),form=$('form'),prompt=$('
 if(!chat||!form||!prompt||!send||!$('prefs'))return;
 const archiveKey='myai.v18.conversations', historyKey='everthChat', activeKey='myai.v18.active';
 const limit=25, maxChars=1400000;
-const bookmarkKey='myai.v22.bookmarks', spacingKey='myai.v22.spacing';
+const bookmarkKey='myai.v22.bookmarks', spacingKey='myai.v22.spacing', folderKey='myai.v23.folders';
 const bookmarks=()=>get(bookmarkKey,[]);
 const spacing=()=>['compact','comfortable','spacious'].includes(localStorage.getItem(spacingKey))?localStorage.getItem(spacingKey):'comfortable';
 function applySpacing(){document.documentElement.dataset.myaiSpacing=spacing();window.dispatchEvent(new Event('resize'));}
@@ -551,6 +554,19 @@ applySpacing();
 const get=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
 const current=()=>get(historyKey,[]);
 const archives=()=>get(archiveKey,[]);
+const baseFolders=['Unfiled','Personal','Work','Coding','Research'];
+const validFolder=f=>typeof f==='string'&&f.trim()===f&&f.length>0&&f.length<=40&&f!=='All folders';
+const folderNames=()=>[...new Set([...baseFolders,...get(folderKey,[]).filter(validFolder),...archives().map(r=>r.folder).filter(validFolder)])].slice(0,60);
+const normalize=s=>String(s??'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+const matchQuery=(value,q)=>normalize(value).includes(q);
+function snippet(value,q){
+ const text=String(value??'').replace(/\s+/g,' ').trim();
+ const at=normalize(text).indexOf(q);
+ const start=Math.max(0,at-34),end=Math.min(text.length,start+132);
+ return (start?'…':'')+text.slice(start,end)+(end<text.length?'…':'');
+}
+function persistFolders(names){localStorage.setItem(folderKey,JSON.stringify([...new Set(names.filter(validFolder))].slice(0,55)));}
+
 const isBusy=()=>send.disabled;
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
 const node=(tag,label,cls)=>{const e=document.createElement(tag);if(label!==undefined)e.textContent=label;if(cls)e.className=cls;return e;};
@@ -586,7 +602,8 @@ function collect(){
  const records=archives().map(r=>({...r})),messages=current(),i=records.findIndex(r=>r.id===active);
  if(messages.length){
   const previous=i>=0?records[i]:null;
-  const record={id:active,title:previous?.title||titleFor(messages),pinned:previous?.pinned||false,folder:previous?.folder||'Unfiled',updated:Date.now(),messages};
+  const unchanged=previous&&JSON.stringify(previous.messages)===JSON.stringify(messages);
+  const record={id:active,title:previous?.title||titleFor(messages),pinned:previous?.pinned||false,folder:previous?.folder||'Unfiled',updated:unchanged?previous.updated:Date.now(),messages};
   if(i<0)records.push(record);else records[i]=record;
  }else if(i>=0){records.splice(i,1);}
  return records;
@@ -613,14 +630,16 @@ function conversations(){
  row('Start new chat',null,()=>switchChat(null));
  const search=node('input');search.type='search';search.placeholder='Search saved conversations';search.setAttribute('aria-label','Search saved conversations');content.append(search);
  const folder=node('select');folder.setAttribute('aria-label','Filter by folder');
- const folders=['All folders','Unfiled','Personal','Work','Coding','Research'];
+ const folders=['All folders',...folderNames()];
  for(const f of folders){const o=node('option',f);o.value=f;folder.append(o);}
  content.append(folder);
+ const addFolder=node('details'),label=node('summary','Create a folder'),folderInput=node('input');folderInput.maxLength=40;folderInput.placeholder='e.g. Personal projects';folderInput.setAttribute('aria-label','New folder name');
+ addFolder.append(label,folderInput,button('Create folder',()=>{try{const name=folderInput.value.trim();if(!validFolder(name)||folders.some(f=>normalize(f)===normalize(name)))throw Error('Enter a unique folder name (up to 40 characters).');if(folderNames().length>=55)throw Error('Folder limit reached.');persistFolders([...folderNames(),name]);conversations();notify('Folder created. Choose it from a conversation to move the chat.')}catch(e){notify(e.message)}}));content.append(addFolder);
  const list=node('div',undefined,'myai-menu-list');content.append(list);
  function display(){
   list.replaceChildren();
-  const q=search.value.toLowerCase().trim(),records=collect().sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated);
-  for(const r of records.filter(x=>(folder.value==='All folders'||(x.folder||'Unfiled')===folder.value)&&(!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>String(m.text).toLowerCase().includes(q))))){
+  const q=normalize(search.value),records=collect().sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated);
+  for(const r of records.filter(x=>(folder.value==='All folders'||(x.folder||'Unfiled')===folder.value)&&(!q||matchQuery(x.title,q)||x.messages.some(m=>matchQuery(m.text,q))))){
    const item=node('div',undefined,'myai-archive-row'),name=node('strong',(r.pinned?'Pinned · ':'')+r.title+(r.id===active?' · Current':''));
    const desc=node('small',(r.folder||'Unfiled')+' · '+r.messages.length+' messages · '+new Date(r.updated).toLocaleDateString(),'myai-muted');
    const controls=node('div',undefined,'inline-buttons');
@@ -634,7 +653,9 @@ function conversations(){
    for(const f of folders.slice(1)){const o=node('option',f);o.value=f;category.append(o);}
    category.value=folders.includes(r.folder)?r.folder:'Unfiled';
    category.addEventListener('change',()=>{try{saveRecords(collect().map(x=>x.id===r.id?{...x,folder:category.value}:x));display()}catch(e){notify(e.message)}});
-   item.append(name,desc,controls,category);list.append(item);
+   item.append(name,desc);
+   if(q){const hit=r.messages.find(m=>matchQuery(m.text,q));if(hit)item.append(node('p',(hit.role==='user'?'You: ':'MyAI: ')+snippet(hit.text,q),'myai-search-hit'));}
+   item.append(controls,category);list.append(item);
   }
   if(!list.children.length)list.append(node('p','No matching conversations.','myai-muted'));
  }
@@ -646,22 +667,25 @@ function savedResponses(){
  const list=node('div',undefined,'myai-menu-list');content.append(list);
  function display(){
   list.replaceChildren();
-  const q=search.value.toLowerCase().trim();
-  for(const b of bookmarks().filter(b=>b.text.toLowerCase().includes(q))){
-   const item=node('div',undefined,'myai-archive-row');const answer=node('details');answer.append(node('summary',b.text.replace(/\s+/g,' ').slice(0,100)),node('div',b.text,'myai-saved-text'));
+  const q=normalize(search.value);
+  for(const b of bookmarks().filter(b=>matchQuery(b.text,q)||matchQuery(b.title,q))){
+   const item=node('div',undefined,'myai-archive-row');const answer=node('details');answer.append(node('summary',b.title||b.text.replace(/\s+/g,' ').slice(0,100)),node('div',b.text,'myai-saved-text'));
    const buttons=node('div',undefined,'inline-buttons');
-   buttons.append(button('Copy',async()=>{try{await native('copy',b.text);notify('Copied.')}catch{try{await navigator.clipboard.writeText(b.text);notify('Copied.')}catch{notify('Select the answer to copy it.')}}}),button('Reply',()=>{dialog.close();replyTo(b.text)}),button('Remove',()=>{try{localStorage.setItem(bookmarkKey,JSON.stringify(bookmarks().filter(x=>x.id!==b.id)));display()}catch{notify('Could not remove bookmark.')}}));
+   buttons.append(button('Copy',async()=>{try{await native('copy',b.text);notify('Copied.')}catch{try{await navigator.clipboard.writeText(b.text);notify('Copied.')}catch{notify('Select the answer to copy it.')}}}),button('Reply',()=>{dialog.close();replyTo(b.text)}),button('Remove',()=>{try{localStorage.setItem(bookmarkKey,JSON.stringify(bookmarks().filter(x=>x.id!==b.id)));refreshBookmarkControls();display()}catch{notify('Could not remove bookmark.')}}));
+   buttons.append(button('Rename bookmark',()=>{const field=node('input');field.maxLength=80;field.value=b.title||'';field.setAttribute('aria-label','Bookmark title');item.append(field,button('Save bookmark name',()=>{try{localStorage.setItem(bookmarkKey,JSON.stringify(bookmarks().map(x=>x.id===b.id?{...x,title:field.value.trim()}:x)));display()}catch(e){notify('Could not rename bookmark.')}}));field.focus()}));
+   if(q&&matchQuery(b.text,q))item.append(node('p',snippet(b.text,q),'myai-search-hit'));
    item.append(answer,buttons);list.append(item);
   }
   if(!list.children.length)list.append(node('p','No saved responses found.','myai-muted'));
  }
  search.addEventListener('input',display);display();
 }
+function refreshBookmarkControls(){const saved=new Set(bookmarks().map(x=>x.text));for(const b of chat.querySelectorAll('.myai-bookmark-action'))b.textContent=saved.has(b.myaiAnswer)?'Remove bookmark':'Save response';}
 function toggleBookmark(answer,control){
  try{const list=bookmarks(),found=list.find(x=>x.text===answer);
- if(found){localStorage.setItem(bookmarkKey,JSON.stringify(list.filter(x=>x.id!==found.id)));control.textContent='Save response';return;}
+ if(found){localStorage.setItem(bookmarkKey,JSON.stringify(list.filter(x=>x.id!==found.id)));refreshBookmarkControls();return;}
  if(answer.length>100000||list.length>=100)throw Error('Bookmark storage is full. Remove an older bookmark first.');
- localStorage.setItem(bookmarkKey,JSON.stringify([{id:id(),text:answer,updated:Date.now()},...list]));control.textContent='Remove bookmark';
+ localStorage.setItem(bookmarkKey,JSON.stringify([{id:id(),text:answer,updated:Date.now()},...list]));refreshBookmarkControls();
  }catch(e){alert(e.message||'Unable to save response.')}
 }
 function diagnostics(){
@@ -701,18 +725,19 @@ function privacy(){
 function archiveBackup(){
  show('Conversation backup');explain('This backup contains private conversations and titles, but no API keys. Store it privately. Import merges by conversation ID; it does not replace your active chat.');
  const field=node('textarea');field.rows=7;field.placeholder='Create a backup or paste a conversation backup';field.setAttribute('aria-label','Conversation backup JSON');content.append(field);
- row('Create backup',null,()=>{try{field.value=JSON.stringify({format:'myai-conversations-v18',records:collect()});notify('Backup ready to copy.')}catch(e){notify(e.message)}});
+ row('Create backup',null,()=>{try{field.value=JSON.stringify({format:'myai-conversations-v18',records:collect(),folders:folderNames()});notify('Backup ready to copy.')}catch(e){notify(e.message)}});
  row('Copy backup',null,async()=>{if(!field.value){notify('Create a backup first.');return}try{await navigator.clipboard.writeText(field.value);notify('Copied.')}catch{field.focus();field.select();notify('Text selected. Long press to copy.')}});
  row('Import backup',null,()=>{
   try{
-   if(field.value.length>maxChars+100)throw Error('Backup is too large.');
+   if(field.value.length>maxChars+10000)throw Error('Backup is too large.');
    const data=JSON.parse(field.value);
    if(data.format!=='myai-conversations-v18'||!Array.isArray(data.records)||data.records.length>limit)throw Error('Unsupported backup.');
-   const valid=data.records.every(r=>r&&typeof r.id==='string'&&r.id.length<80&&typeof r.title==='string'&&r.title.length<=80&&typeof r.pinned==='boolean'&&(!r.folder||['Unfiled','Personal','Work','Coding','Research'].includes(r.folder))&&Number.isFinite(r.updated)&&Array.isArray(r.messages)&&r.messages.length<=60&&r.messages.every(m=>m&&['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.length<=100000&&(!m.label||typeof m.label==='string')&&(!m.sources||Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.url==='string'&&(!s.title||typeof s.title==='string')))));
+   const valid=data.records.every(r=>r&&typeof r.id==='string'&&r.id.length<80&&typeof r.title==='string'&&r.title.length<=80&&typeof r.pinned==='boolean'&&(!r.folder||validFolder(r.folder))&&Number.isFinite(r.updated)&&Array.isArray(r.messages)&&r.messages.length<=60&&r.messages.every(m=>m&&['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.length<=100000&&(!m.label||typeof m.label==='string')&&(!m.sources||Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.url==='string'&&(!s.title||typeof s.title==='string')))));
    if(!valid)throw Error('Backup contains invalid records.');
+   if(data.folders!==undefined&&(!Array.isArray(data.folders)||data.folders.length>60||!data.folders.every(validFolder)))throw Error('Backup contains invalid folders.');
    const merged=collect(),ids=new Set(merged.map(r=>r.id));
    for(const r of data.records)if(!ids.has(r.id)){merged.push(r);ids.add(r.id)}
-   saveRecords(merged);notify('Imported new conversations. Existing chats and settings were retained.');
+   saveRecords(merged);if(data.folders)persistFolders([...folderNames(),...data.folders]);notify('Imported new conversations. Existing chats and settings were retained.');
   }catch(e){notify(e.message||'Import failed.')}
  });
 }
@@ -826,7 +851,7 @@ function decorate(){
   if(prev?.classList.contains('user'))actions.append(button('Regenerate',()=>prepareEdit(prev,true)));
   const more=node('details',undefined,'myai-more-actions'),summary=node('summary','More');summary.setAttribute('aria-label','More response actions');
   const menu=node('div',undefined,'myai-more-actions-menu');
-  const bookmark=button(bookmarks().some(x=>x.text===answer)?'Remove bookmark':'Save response',()=>toggleBookmark(answer,bookmark));menu.append(bookmark);
+  const bookmark=button(bookmarks().some(x=>x.text===answer)?'Remove bookmark':'Save response',()=>toggleBookmark(answer,bookmark),'myai-bookmark-action');bookmark.myaiAnswer=answer;menu.append(bookmark);
   menu.append(button('Reply to section',()=>{more.open=false;chooseParagraph(answer)}),button('Share',()=>{more.open=false;native('share',answer).catch(()=>alert('Sharing unavailable. Copy this response instead.'))}));
   for(const name of ['Read aloud','Download']){const item=[...actions.querySelectorAll('button')].find(b=>b.textContent===name);if(item){if(!item.getAttribute('type'))item.type='button';menu.append(item)}}
   more.append(summary,menu);actions.append(more);
@@ -1508,7 +1533,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.22");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.23");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -2663,6 +2688,28 @@ const base=path.resolve(__dirname,'../app/src/main/assets');
  await page.reload();await init();
  assert.equal(await page.evaluate(()=>document.documentElement.dataset.myaiSpacing),'spacious');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('myai.v22.bookmarks')).length),1);
+ await page.evaluate(()=>window.myaiPolishOpen('savedResponses'));
+ await page.getByRole('button',{name:'Rename bookmark',exact:true}).click();
+ await page.getByRole('textbox',{name:'Bookmark title'}).fill('Favorite plan');
+ await page.getByRole('button',{name:'Save bookmark name'}).click();
+ await page.getByRole('searchbox',{name:'Search saved responses'}).fill('FAVORITE PLAN');
+ assert.equal(await page.locator('.myai-archive-row summary').innerText(),'Favorite plan');
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await page.getByText('Create a folder',{exact:true}).click();
+ await page.getByRole('textbox',{name:'New folder name'}).fill('Client projects');
+ await page.getByRole('button',{name:'Create folder',exact:true}).click();
+ await page.getByRole('combobox',{name:'Move conversation to folder'}).first().selectOption('Client projects');
+ await page.getByRole('combobox',{name:'Filter by folder'}).selectOption('Client projects');
+ await page.getByRole('searchbox',{name:'Search saved conversations'}).fill('ORIGINAL ANSWER');
+ assert.equal(await page.locator('.myai-archive-row').count(),1);
+ assert.match(await page.locator('.myai-search-hit').innerText(),/Original answer/);
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.reload(); await init();
+ await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await page.getByRole('combobox',{name:'Filter by folder'}).selectOption('Client projects');
+ assert.equal(await page.locator('.myai-archive-row').count(),1);
+ await page.getByRole('button',{name:'Close',exact:true}).click();
  for(const theme of ['dark','black','light','ocean','violet','forest']){
   const palette=await page.evaluate(t=>{document.documentElement.dataset.theme=t;const s=getComputedStyle(document.documentElement);return [s.getPropertyValue('--myai-bg').trim(),s.getPropertyValue('--myai-fg').trim()]},theme);assert(palette.every(c=>c.startsWith('#')));
   const lum=h=>{const x=h.match(/\w\w/g).map(c=>parseInt(c,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return .2126*x[0]+.7152*x[1]+.0722*x[2]};const l=palette.map(lum).sort((a,b)=>b-a);assert((l[0]+.05)/(l[1]+.05)>=4.5,theme);
