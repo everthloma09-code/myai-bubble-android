@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 21
-        versionName '0.21.0'
+        versionCode 22
+        versionName '0.22.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -67,6 +67,8 @@ mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
 cat > app/src/main/AndroidManifest.xml <<'MYAI_SOURCE_EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -201,6 +203,27 @@ cat > app/src/main/assets/overlay-charcoal.css <<'MYAI_SOURCE_EOF'
 #form{transition:border-color 120ms ease}
 #chat .msg-content{max-width:100%;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){#form,*{scroll-behavior:auto!important;transition-duration:0s!important;animation-duration:0s!important}}
+
+/* v0.22: restrained, readable conversation surface and spacing preferences. */
+:root[data-theme="dark"]{--myai-bg:#202326;--myai-surface:#2b3033;--myai-border:#424b4c}
+:root{--myai-gap:18px;--myai-leading:1.68}
+:root[data-myai-spacing="compact"]{--myai-gap:10px;--myai-leading:1.48}
+:root[data-myai-spacing="spacious"]{--myai-gap:26px;--myai-leading:1.82}
+:root[data-theme] #chat .msg{margin-bottom:var(--myai-gap)!important}
+:root[data-theme] #chat .msg .msg-content{line-height:var(--myai-leading)}
+:root[data-theme] #chat .msg-content :is(pre,table){max-width:100%;overflow-x:auto;display:block}
+:root[data-theme] #chat .msg-content pre{padding:12px;border:1px solid var(--myai-border);border-radius:12px;background:var(--myai-surface);white-space:pre}
+:root[data-theme] #chat .msg-content :is(th,td){padding:8px;border:1px solid var(--myai-border);vertical-align:top}
+:root[data-theme] #form{border-radius:24px;box-shadow:0 2px 8px #0002}
+:root[data-theme] #myai-toolbar{border-bottom:1px solid var(--myai-border);padding:4px 2px;gap:6px}
+:root[data-theme] #myai-toolbar button{background:transparent;border-color:transparent;color:var(--myai-accent);font-weight:600}
+:root[data-theme] #myai-toolbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--myai-muted)}
+:root[data-theme] #chat .actions button{border:0;background:transparent}
+:root[data-theme] #chat .actions button.myai-reply-action{color:var(--myai-accent);font-weight:600}
+:root[data-theme] .myai-menu-list select{width:100%;min-height:44px;border-radius:10px;padding:8px}
+.myai-saved-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;margin-top:8px}
+@media(prefers-reduced-motion:no-preference){:root:not([data-myai-motion="reduced"]) #myai-polish-dialog[open]{animation:myai-appear 140ms ease-out}@keyframes myai-appear{from{opacity:.6;transform:translateY(5px)}to{opacity:1;transform:none}}}
+:root[data-myai-motion="reduced"] *{animation-duration:0s!important;transition-duration:0s!important;scroll-behavior:auto!important}
 MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/assets/overlay-credentials.js)"
 cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
@@ -290,6 +313,7 @@ cat > app/src/main/assets/overlay-credentials.js <<'MYAI_SOURCE_EOF'
     port=event.ports[0];
     window.myaiNativeAction=(action,value="")=>["copy","share","attach","photos"].includes(action)&&navigator.userActivation?.isActive?call(action,value):Promise.reject(Error("Unsupported action"));
     // One narrowly scoped, content-free signal; no API key or conversation text.
+    window.myaiNotifyThinking=(busy)=>call("thinking",busy?"1":"0");
     window.myaiNotifyResponseReady=()=>call("response_ready","");
     port.onmessage=function(e){
       try{
@@ -519,6 +543,11 @@ const $=id=>document.getElementById(id),chat=$('chat'),form=$('form'),prompt=$('
 if(!chat||!form||!prompt||!send||!$('prefs'))return;
 const archiveKey='myai.v18.conversations', historyKey='everthChat', activeKey='myai.v18.active';
 const limit=25, maxChars=1400000;
+const bookmarkKey='myai.v22.bookmarks', spacingKey='myai.v22.spacing';
+const bookmarks=()=>get(bookmarkKey,[]);
+const spacing=()=>['compact','comfortable','spacious'].includes(localStorage.getItem(spacingKey))?localStorage.getItem(spacingKey):'comfortable';
+function applySpacing(){document.documentElement.dataset.myaiSpacing=spacing();window.dispatchEvent(new Event('resize'));}
+applySpacing();
 const get=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
 const current=()=>get(historyKey,[]);
 const archives=()=>get(archiveKey,[]);
@@ -538,6 +567,7 @@ function explain(t){content.append(node('p',t,'myai-muted'))}
 function row(label,desc,click){const b=button(label,click);if(desc)b.append(node('small',desc));content.append(b);}
 function toExisting(which){dialog.close();if($('prefs').open)$('prefs').close();$(which)?.click();}
 function menu(){show('MyAI');row('Conversations','Search, rename, pin and switch saved chats',conversations);
+row('Saved responses','Find bookmarked answers',savedResponses);
 row('New chat','Keep your current conversation and start fresh',()=>switchChat(null));
 row('AI Team','Personalization and specialist profiles',()=>toExisting('team'));
 row('Skills & Tools','Guided workflows',()=>toExisting('skills'));
@@ -556,7 +586,7 @@ function collect(){
  const records=archives().map(r=>({...r})),messages=current(),i=records.findIndex(r=>r.id===active);
  if(messages.length){
   const previous=i>=0?records[i]:null;
-  const record={id:active,title:previous?.title||titleFor(messages),pinned:previous?.pinned||false,updated:Date.now(),messages};
+  const record={id:active,title:previous?.title||titleFor(messages),pinned:previous?.pinned||false,folder:previous?.folder||'Unfiled',updated:Date.now(),messages};
   if(i<0)records.push(record);else records[i]=record;
  }else if(i>=0){records.splice(i,1);}
  return records;
@@ -582,13 +612,17 @@ function conversations(){
  show('Conversations');explain('Conversations stay on this device. New chats keep the previous chat automatically. Up to 25 saved conversations (each uses the existing 60-message storage limit).');
  row('Start new chat',null,()=>switchChat(null));
  const search=node('input');search.type='search';search.placeholder='Search saved conversations';search.setAttribute('aria-label','Search saved conversations');content.append(search);
+ const folder=node('select');folder.setAttribute('aria-label','Filter by folder');
+ const folders=['All folders','Unfiled','Personal','Work','Coding','Research'];
+ for(const f of folders){const o=node('option',f);o.value=f;folder.append(o);}
+ content.append(folder);
  const list=node('div',undefined,'myai-menu-list');content.append(list);
  function display(){
   list.replaceChildren();
   const q=search.value.toLowerCase().trim(),records=collect().sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated);
-  for(const r of records.filter(x=>!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>String(m.text).toLowerCase().includes(q)))){
+  for(const r of records.filter(x=>(folder.value==='All folders'||(x.folder||'Unfiled')===folder.value)&&(!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>String(m.text).toLowerCase().includes(q))))){
    const item=node('div',undefined,'myai-archive-row'),name=node('strong',(r.pinned?'Pinned · ':'')+r.title+(r.id===active?' · Current':''));
-   const desc=node('small',new Date(r.updated).toLocaleDateString()+' · '+r.messages.length+' messages','myai-muted');
+   const desc=node('small',(r.folder||'Unfiled')+' · '+r.messages.length+' messages · '+new Date(r.updated).toLocaleDateString(),'myai-muted');
    const controls=node('div',undefined,'inline-buttons');
    controls.append(button('Open',()=>switchChat(r)),button(r.pinned?'Unpin':'Pin',()=>{
     try{saveRecords(collect().map(x=>x.id===r.id?{...x,pinned:!r.pinned}:x));display()}catch(e){notify(e.message)}
@@ -596,11 +630,39 @@ function conversations(){
     const input=node('input');input.value=r.title;input.maxLength=80;input.setAttribute('aria-label','Conversation name');
     const save=button('Save name',()=>{try{saveRecords(collect().map(x=>x.id===r.id?{...x,title:input.value.trim()||r.title}:x));display()}catch(e){notify(e.message)}});
     item.append(input,save);input.focus();input.select();
-   }));item.append(name,desc,controls);list.append(item);
+   }));const category=node('select');category.setAttribute('aria-label','Move conversation to folder');
+   for(const f of folders.slice(1)){const o=node('option',f);o.value=f;category.append(o);}
+   category.value=folders.includes(r.folder)?r.folder:'Unfiled';
+   category.addEventListener('change',()=>{try{saveRecords(collect().map(x=>x.id===r.id?{...x,folder:category.value}:x));display()}catch(e){notify(e.message)}});
+   item.append(name,desc,controls,category);list.append(item);
   }
   if(!list.children.length)list.append(node('p','No matching conversations.','myai-muted'));
  }
+ search.addEventListener('input',display);folder.addEventListener('change',display);display();
+}
+function savedResponses(){
+ show('Saved responses');explain('Bookmarks stay on this phone. Search or copy an answer without opening its original chat.');
+ const search=node('input');search.type='search';search.setAttribute('aria-label','Search saved responses');search.placeholder='Search saved responses';content.append(search);
+ const list=node('div',undefined,'myai-menu-list');content.append(list);
+ function display(){
+  list.replaceChildren();
+  const q=search.value.toLowerCase().trim();
+  for(const b of bookmarks().filter(b=>b.text.toLowerCase().includes(q))){
+   const item=node('div',undefined,'myai-archive-row');const answer=node('details');answer.append(node('summary',b.text.replace(/\s+/g,' ').slice(0,100)),node('div',b.text,'myai-saved-text'));
+   const buttons=node('div',undefined,'inline-buttons');
+   buttons.append(button('Copy',async()=>{try{await native('copy',b.text);notify('Copied.')}catch{try{await navigator.clipboard.writeText(b.text);notify('Copied.')}catch{notify('Select the answer to copy it.')}}}),button('Reply',()=>{dialog.close();replyTo(b.text)}),button('Remove',()=>{try{localStorage.setItem(bookmarkKey,JSON.stringify(bookmarks().filter(x=>x.id!==b.id)));display()}catch{notify('Could not remove bookmark.')}}));
+   item.append(answer,buttons);list.append(item);
+  }
+  if(!list.children.length)list.append(node('p','No saved responses found.','myai-muted'));
+ }
  search.addEventListener('input',display);display();
+}
+function toggleBookmark(answer,control){
+ try{const list=bookmarks(),found=list.find(x=>x.text===answer);
+ if(found){localStorage.setItem(bookmarkKey,JSON.stringify(list.filter(x=>x.id!==found.id)));control.textContent='Save response';return;}
+ if(answer.length>100000||list.length>=100)throw Error('Bookmark storage is full. Remove an older bookmark first.');
+ localStorage.setItem(bookmarkKey,JSON.stringify([{id:id(),text:answer,updated:Date.now()},...list]));control.textContent='Remove bookmark';
+ }catch(e){alert(e.message||'Unable to save response.')}
 }
 function diagnostics(){
  show('Connection status');const pref=get('everthPrefs',{}),vault=$('myai-vault-status')?.textContent||'Secure storage is connecting.';
@@ -614,6 +676,11 @@ function diagnostics(){
 }
 function experience(){
  show('Conversation experience');
+ const select=node('select');select.setAttribute('aria-label','Conversation spacing');
+ for(const f of ['compact','comfortable','spacious']){const o=node('option',f[0].toUpperCase()+f.slice(1));o.value=f;select.append(o);}
+ select.value=spacing();select.addEventListener('change',()=>{localStorage.setItem(spacingKey,select.value);applySpacing()});
+ const label=node('label','Conversation spacing');label.append(select);content.append(label);
+
  explain('Drafts are saved locally by conversation. Live replies use the same Gemini project and free quota as before. Keep billing disabled.');
  const streaming=window.myaiStreamingEnabled?.()!==false;
  row(streaming?'Turn off live text':'Turn on live text','Gemini text requests only; local AI and research retain their original behavior.',()=>{window.myaiSetStreaming?.(!streaming);experience()});
@@ -641,7 +708,7 @@ function archiveBackup(){
    if(field.value.length>maxChars+100)throw Error('Backup is too large.');
    const data=JSON.parse(field.value);
    if(data.format!=='myai-conversations-v18'||!Array.isArray(data.records)||data.records.length>limit)throw Error('Unsupported backup.');
-   const valid=data.records.every(r=>r&&typeof r.id==='string'&&r.id.length<80&&typeof r.title==='string'&&r.title.length<=80&&typeof r.pinned==='boolean'&&Number.isFinite(r.updated)&&Array.isArray(r.messages)&&r.messages.length<=60&&r.messages.every(m=>m&&['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.length<=100000&&(!m.label||typeof m.label==='string')&&(!m.sources||Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.url==='string'&&(!s.title||typeof s.title==='string')))));
+   const valid=data.records.every(r=>r&&typeof r.id==='string'&&r.id.length<80&&typeof r.title==='string'&&r.title.length<=80&&typeof r.pinned==='boolean'&&(!r.folder||['Unfiled','Personal','Work','Coding','Research'].includes(r.folder))&&Number.isFinite(r.updated)&&Array.isArray(r.messages)&&r.messages.length<=60&&r.messages.every(m=>m&&['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.length<=100000&&(!m.label||typeof m.label==='string')&&(!m.sources||Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.url==='string'&&(!s.title||typeof s.title==='string')))));
    if(!valid)throw Error('Backup contains invalid records.');
    const merged=collect(),ids=new Set(merged.map(r=>r.id));
    for(const r of data.records)if(!ids.has(r.id)){merged.push(r);ids.add(r.id)}
@@ -657,11 +724,12 @@ function attach(){
 }
 function native(action,value){return window.myaiNativeAction?window.myaiNativeAction(action,value):Promise.reject(Error('Native tools are not ready.'))}
 window.myaiAttachText=(name,text)=>{if(typeof text!=='string'||text.length>6000)return;prompt.value+=(prompt.value?'\n\n':'')+'Selected document: '+name+'\n'+text;prompt.dispatchEvent(new Event('input'));prompt.focus()};
-window.myaiPolishOpen=(screen)=>{if($('prefs').open)$('prefs').close();({menu,diagnostics,privacy,conversations,experience}[screen]||menu)()};
+window.myaiPolishOpen=(screen)=>{if($('prefs').open)$('prefs').close();({menu,diagnostics,privacy,conversations,experience,savedResponses}[screen]||menu)()};
 const toolbar=node('div');toolbar.id='myai-toolbar';
 const status=node('span','Personal assistant');status.setAttribute('role','status');
 toolbar.append(button('Chats',conversations),status,button('New chat',()=>{conversations();switchChat(null)}));chat.before(toolbar);
-function updateStatus(){status.textContent=$('status')?.textContent||'Personal assistant'}
+function updateStatus(){status.textContent=navigator.onLine?($('status')?.textContent||'Personal assistant'):'Offline · draft saved';}
+window.addEventListener('online',updateStatus);window.addEventListener('offline',updateStatus);
 if($('status'))new MutationObserver(updateStatus).observe($('status'),{childList:true,characterData:true,subtree:true});updateStatus();
 // Keep previous settings control safe: native folder manager intercepts destructive New Chat.
 $('new')?.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();if($('prefs').open)$('prefs').close();conversations();switchChat(null)},true);
@@ -758,6 +826,7 @@ function decorate(){
   if(prev?.classList.contains('user'))actions.append(button('Regenerate',()=>prepareEdit(prev,true)));
   const more=node('details',undefined,'myai-more-actions'),summary=node('summary','More');summary.setAttribute('aria-label','More response actions');
   const menu=node('div',undefined,'myai-more-actions-menu');
+  const bookmark=button(bookmarks().some(x=>x.text===answer)?'Remove bookmark':'Save response',()=>toggleBookmark(answer,bookmark));menu.append(bookmark);
   menu.append(button('Reply to section',()=>{more.open=false;chooseParagraph(answer)}),button('Share',()=>{more.open=false;native('share',answer).catch(()=>alert('Sharing unavailable. Copy this response instead.'))}));
   for(const name of ['Read aloud','Download']){const item=[...actions.querySelectorAll('button')].find(b=>b.textContent===name);if(item){if(!item.getAttribute('type'))item.type='button';menu.append(item)}}
   more.append(summary,menu);actions.append(more);
@@ -888,6 +957,13 @@ function flush(){
  Promise.resolve(window.myaiNotifyResponseReady()).then(()=>{sending=false;if(pending)flush();},()=>{sending=false;pending=true;});
 }
 window.myaiFlushResponseNotice=flush;
+let lastBusy=null;
+function busy(){
+ const value=!!document.getElementById('send')?.disabled;
+ if(value!==lastBusy&&typeof window.myaiNotifyThinking==='function'){lastBusy=value;window.myaiNotifyThinking(value).catch(()=>{lastBusy=null;});}
+}
+const send=document.getElementById('send');if(send)new MutationObserver(busy).observe(send,{attributes:true,attributeFilter:['disabled']});
+const originalFlush=window.myaiFlushResponseNotice;window.myaiFlushResponseNotice=()=>{originalFlush();busy();};
 function inspect(){
  const role=signature(newest());
  if(role==='assistant'&&previousRole==='user'){pending=true;flush();}
@@ -984,7 +1060,7 @@ public final class BubbleService extends Service {
     static final String CHANNEL="myai_bubble";
     private WindowManager manager;
     private BubbleIcon bubble;
-    private boolean unread;
+    private boolean unread,thinking;
     private LinearLayout dismissTarget;
     private TextView dismissSymbol,dismissLabel;
     private WindowManager.LayoutParams dismissParams;
@@ -995,6 +1071,15 @@ public final class BubbleService extends Service {
         BubbleIcon(){super(BubbleService.this);}
         @Override protected void onDraw(android.graphics.Canvas c){
             super.onDraw(c);
+            if(thinking && !panelOpen && prefs().getBoolean("pulse_enabled",true) && !prefs().getBoolean("reduce_motion",false) && android.animation.ValueAnimator.areAnimatorsEnabled()){
+                float d=Math.min(getWidth(),getHeight());
+                float wave=(float)((Math.sin(android.os.SystemClock.uptimeMillis()/380.0)+1)/2);
+                badgePaint.setStyle(android.graphics.Paint.Style.STROKE);badgePaint.setStrokeWidth(dp(2));
+                badgePaint.setColor(0xffb9f4d8);badgePaint.setAlpha((int)(65+125*wave));
+                c.drawCircle(getWidth()/2f,getHeight()/2f,d/2f-dp(3),badgePaint);
+                badgePaint.setStyle(android.graphics.Paint.Style.FILL);badgePaint.setAlpha(255);
+                if(isShown())postInvalidateDelayed(48);
+            }
             if(!unread||!prefs().getBoolean("unread_indicator",true))return;
             float d=Math.min(getWidth(),getHeight()),r=Math.max(dp(5),d*.085f),x=d*.76f,y=d*.24f;
             badgePaint.setColor(0xff1d2527);c.drawCircle(x,y,r+dp(2),badgePaint);
@@ -1014,6 +1099,30 @@ public final class BubbleService extends Service {
     private Button photoButton;
     private LinearLayout recoveryBar;
     private boolean mainLoadFailed;
+    private android.net.ConnectivityManager.NetworkCallback recoveryNetwork;
+    private boolean recoveryTried;
+    private void registerRecovery(){
+        if(recoveryNetwork!=null)return;
+        android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+        if(cm==null)return;
+        recoveryNetwork=new android.net.ConnectivityManager.NetworkCallback(){
+            @Override public void onLost(android.net.Network network){updateHandler.post(()->recoveryTried=false);}
+            @Override public void onAvailable(android.net.Network network){
+                updateHandler.post(()->{
+                    // Only restore a failed page navigation. Never replay a provider request.
+                    if(panelOpen&&mainLoadFailed&&!recoveryTried&&chat!=null){
+                        recoveryTried=true;chat.loadUrl(MainActivity.URL);
+                    }
+                });
+            }
+        };
+        try{cm.registerDefaultNetworkCallback(recoveryNetwork);}catch(Exception e){recoveryNetwork=null;}
+    }
+    private void unregisterRecovery(){
+        if(recoveryNetwork==null)return;
+        try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(recoveryNetwork);}catch(Exception ignored){}
+        recoveryNetwork=null;
+    }
     private final java.util.ArrayList<Button> panelButtons=new java.util.ArrayList<>();
     private boolean maximized=false;
     private boolean bubbleFramePending=false,panelFramePending=false;
@@ -1187,7 +1296,7 @@ public final class BubbleService extends Service {
         int target=params.x<edge/2?0:edge;
         if(!android.animation.ValueAnimator.areAnimatorsEnabled()||params.x==target){params.x=target;clamp();scheduleBubbleFrame();rememberBubble();return;}
         snapAnimator=android.animation.ValueAnimator.ofInt(params.x,target);
-        snapAnimator.setDuration(150);snapAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        snapAnimator.setDuration(prefs().getBoolean("reduce_motion",false)?0:150);snapAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
         snapAnimator.addUpdateListener(a->{if(bubble!=null){params.x=(Integer)a.getAnimatedValue();clamp();scheduleBubbleFrame();}});
         snapAnimator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){if(bubble!=null)rememberBubble();}});
         snapAnimator.start();
@@ -1217,7 +1326,7 @@ public final class BubbleService extends Service {
     }
     private void applyCharcoal(WebView view){
         if(view==null||view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return;
-        int i=MainActivity.themeIndex(prefs());
+        int i=MainActivity.resolvedTheme(prefs(),getResources());
         int[] bg={0xff202326,0xff101113,0xfff0f2f5,0xff142431,0xff211d30,0xff1b2925};
         int[] surface={0xff303438,0xff232528,0xffe2e8eb,0xff203a49,0xff372f49,0xff2e4039};
         int fg=i==2?0xff20282d:0xfff1f2f3;
@@ -1230,10 +1339,10 @@ public final class BubbleService extends Service {
         if(resizeHandle!=null){resizeHandle.setTextColor(fg);resizeHandle.setBackground(background(surface[i],10));}
         view.setBackgroundColor(bg[i]);
         String css=org.json.JSONObject.quote(readAsset("overlay-charcoal.css",":root{background:#202224;color:#e8e9e7}"));
-        String theme=org.json.JSONObject.quote(MainActivity.THEME_KEYS[MainActivity.themeIndex(prefs())]);
+        String theme=org.json.JSONObject.quote(MainActivity.THEME_KEYS[i]);
         view.evaluateJavascript("(function(){var s=document.getElementById('myai-native-charcoal');"
           +"if(!s){s=document.createElement('style');s.id='myai-native-charcoal';document.head.appendChild(s);}if(s.textContent!=="+css+")s.textContent="+css+";"
-          +"window.myaiNativeTheme="+theme+";document.documentElement.style.setProperty('--myai-font','"+Math.max(14,Math.min(20,prefs().getInt("chat_text_size",16)))+"px');"
+          +"document.documentElement.dataset.myaiMotion="+org.json.JSONObject.quote(prefs().getBoolean("reduce_motion",false)?"reduced":"normal")+";window.myaiNativeTheme="+theme+";document.documentElement.style.setProperty('--myai-font','"+Math.max(14,Math.min(20,prefs().getInt("chat_text_size",16)))+"px');"
           +"if(window.myaiNativeAppearanceObserver)window.myaiNativeAppearanceObserver.disconnect();"
           +"function apply(){var t=window.myaiNativeTheme,r=document.documentElement;if(r.dataset.theme!==t)r.dataset.theme=t;"
           +"var meta=document.querySelector('meta[name=theme-color]');if(meta)meta.content=t==='light'?'#f2f6fc':t==='black'?'#101112':'#202224';"
@@ -1247,7 +1356,7 @@ public final class BubbleService extends Service {
     private void showSettingsMenu(){
         if(!panelOpen)return;
         try{
-            String[] options={"Conversations and tools","Appearance","Text size","Connection status","Privacy and backup","Window transparency","Conversation experience"};
+            String[] options={"Conversations and tools","Appearance","Text size","Connection status","Privacy and backup","Window transparency","Conversation experience","Bubble and accessibility"};
             jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
                 .setTitle("MyAI menu").setItems(options,(dialog,which)->{
                     if(which==1){chooseTheme();return;}
@@ -1256,6 +1365,7 @@ public final class BubbleService extends Service {
                     if(which==4){openPolishDialog("privacy");return;}
                     if(which==5){choosePanelOpacity();return;}
                     if(which==6){openPolishDialog("experience");return;}
+                    if(which==7){chooseBubbleOptions();return;}
                     openPolishDialog("menu");
                 }).setNegativeButton("Cancel",null).create();
             jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
@@ -1265,6 +1375,17 @@ public final class BubbleService extends Service {
     private void openPolishDialog(String screen){
         if(chat==null||chat.getUrl()==null||!trusted(Uri.parse(chat.getUrl())))return;
         chat.evaluateJavascript("window.myaiPolishOpen ? window.myaiPolishOpen("+org.json.JSONObject.quote(screen)+") : document.getElementById('settings').click()",null);
+    }
+    private void chooseBubbleOptions(){
+        String[] keys={"snap_edge","unread_indicator","pulse_enabled","response_vibration","reduce_motion"};
+        String[] labels={"Snap to screen edge","Unread response dot","Thinking animation","Vibrate for new reply","Reduce motion"};
+        boolean[] checked={prefs().getBoolean(keys[0],true),prefs().getBoolean(keys[1],true),prefs().getBoolean(keys[2],true),prefs().getBoolean(keys[3],false),prefs().getBoolean(keys[4],false)};
+        jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
+            .setTitle("Bubble and accessibility").setMultiChoiceItems(labels,checked,(d,w,on)->{
+                prefs().edit().putBoolean(keys[w],on).apply();if(w==1&&!on)setUnread(false);
+                if(bubble!=null)bubble.invalidate();applyCharcoal(chat);
+            }).setPositiveButton("Done",null).create();
+        jsDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);jsDialog.show();
     }
     private void chooseTheme(){
         jsDialog=new AlertDialog.Builder(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Dialog_Alert))
@@ -1331,7 +1452,13 @@ public final class BubbleService extends Service {
                                     view.evaluateJavascript("window.myaiAttachText && window.myaiAttachText("+org.json.JSONObject.quote(name)+","+org.json.JSONObject.quote(value)+")",null);
                                 };
                                 startActivity(new Intent(BubbleService.this,AttachmentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }else if("thinking".equals(action)){
+                                thinking="1".equals(request.optString("key"));if(bubble!=null)bubble.invalidate();if(!thinking&&!panelOpen&&chat!=null)chat.onPause();
                             }else if("response_ready".equals(action)){
+                                thinking=false;if(bubble!=null)bubble.invalidate();if(!panelOpen&&chat!=null)chat.onPause();
+                                if(!panelOpen&&prefs().getBoolean("response_vibration",false)){
+                                    try{android.os.Vibrator v=(android.os.Vibrator)getSystemService(VIBRATOR_SERVICE);if(v!=null&&v.hasVibrator())v.vibrate(android.os.VibrationEffect.createOneShot(40,android.os.VibrationEffect.DEFAULT_AMPLITUDE));}catch(Exception ignored){}
+                                }
                                 if(BubbleBehavior.markUnread(panelOpen,prefs().getBoolean("unread_indicator",true)))setUnread(true);
                             }else if("photos".equals(action)){
                                 if(!panelOpen)throw new IllegalArgumentException();
@@ -1381,7 +1508,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.21");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.22");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -1390,7 +1517,7 @@ public final class BubbleService extends Service {
                 if(request.hasGesture())Toast.makeText(BubbleService.this,"External pages and account sign in are available from the full MyAI app.",Toast.LENGTH_LONG).show();
                 return true;
             }
-            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap favicon){credentialPageGeneration++;closeCredentialPort();mainLoadFailed=false;if(recoveryBar!=null)recoveryBar.setVisibility(View.GONE);}
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap favicon){credentialPageGeneration++;closeCredentialPort();thinking=false;if(bubble!=null)bubble.invalidate();mainLoadFailed=false;if(recoveryBar!=null)recoveryBar.setVisibility(View.GONE);}
             @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError error){
                 if(req.isForMainFrame()){mainLoadFailed=true;if(recoveryBar!=null)recoveryBar.setVisibility(View.VISIBLE);}
             }
@@ -1560,7 +1687,7 @@ public final class BubbleService extends Service {
                 }
                 return insets;
             });
-            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);
+            manager.addView(panel,panelParams);panelOpen=true;bubble.setVisibility(View.INVISIBLE);registerRecovery();
             panel.setAlpha(Math.max(.85f,Math.min(1f,prefs().getInt("panel_opacity",100)/100f)));
             chat.onResume();applyCharcoal(chat);setUnread(false);
             panel.requestApplyInsets();panel.requestFocus();
@@ -1570,14 +1697,14 @@ public final class BubbleService extends Service {
         if(jsDialog!=null){try{jsDialog.cancel();}catch(Exception ignored){}jsDialog=null;}
         if(panel!=null&&panelOpen){
             try{
-                if(chat!=null){chat.evaluateJavascript("window.myaiFlushDraft && window.myaiFlushDraft()",null);chat.onPause();}
+                if(chat!=null){chat.evaluateJavascript("window.myaiFlushDraft && window.myaiFlushDraft()",null);if(!thinking)chat.onPause();}
                 panelFramePending=false;
                 InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
                 if(imm!=null)imm.hideSoftInputFromWindow(panel.getWindowToken(),0);
                 manager.removeView(panel);
             }catch(Exception ignored){}
         }
-        panelOpen=false;imeBottom=0;if(bubble!=null)bubble.setVisibility(View.VISIBLE);
+        panelOpen=false;unregisterRecovery();imeBottom=0;if(bubble!=null){bubble.setVisibility(View.VISIBLE);bubble.invalidate();}
     }
     @Override public void onTaskRemoved(Intent rootIntent){
         // Removing the main activity task is not an explicit stop request.
@@ -1587,7 +1714,7 @@ public final class BubbleService extends Service {
     @Override public void onConfigurationChanged(Configuration configuration){
         super.onConfigurationChanged(configuration);
         removeDismissTarget();
-        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){imeBottom=0;applyPanelGeometry();panel.requestApplyInsets();}}catch(Exception e){stopSelf();}
+        if(bubble!=null&&manager!=null)try{clamp();manager.updateViewLayout(bubble,params);if(panelOpen){imeBottom=0;applyPanelGeometry();panel.requestApplyInsets();}applyCharcoal(chat);}catch(Exception e){stopSelf();}
     }
     @Override public void onDestroy(){
         running=false;removeDismissTarget();updateHandler.removeCallbacks(checkForUpdate);if(snapAnimator!=null)snapAnimator.cancel();hideChat();
@@ -1685,21 +1812,25 @@ public final class MainActivity extends Activity {
     private TextView updateStatus;
     private UpdateManager.Release availableUpdate;
     private SharedPreferences prefs;
-    static final String[] DESIGN_KEYS={"monogram","orb","ring"};
-    static final String[] DESIGN_LABELS={"Graphite M","Abstract Orb","Minimal Ring"};
-    static final int[] DESIGN_DRAWABLES={R.drawable.orb,R.drawable.orb_abstract,R.drawable.orb_ring};
+    static final String[] DESIGN_KEYS={"monogram","orb","ring","amethyst","emerald","midnight"};
+    static final String[] DESIGN_LABELS={"Graphite M","Abstract Orb","Minimal Ring","Amethyst M","Emerald M","Midnight M"};
+    static final int[] DESIGN_DRAWABLES={R.drawable.orb,R.drawable.orb_abstract,R.drawable.orb_ring,R.drawable.orb_amethyst,R.drawable.orb_emerald,R.drawable.orb_midnight};
     static int designIndex(SharedPreferences prefs){
         String selected=prefs.getString("bubble_design","monogram");
         for(int i=0;i<DESIGN_KEYS.length;i++)if(DESIGN_KEYS[i].equals(selected))return i;
         return 0;
     }
     static int bubbleDrawable(SharedPreferences prefs){return DESIGN_DRAWABLES[designIndex(prefs)];}
-    static final String[] THEME_KEYS={"dark","black","light","ocean","violet","forest"};
-    static final String[] THEME_LABELS={"Soft charcoal","Midnight black","Pearl light","Ocean night","Deep violet","Forest slate"};
+    static final String[] THEME_KEYS={"dark","black","light","ocean","violet","forest","system"};
+    static final String[] THEME_LABELS={"Soft charcoal","Midnight black","Pearl light","Ocean night","Deep violet","Forest slate","Follow phone theme"};
     static int themeIndex(SharedPreferences prefs){
         String selected=prefs.getString("chat_theme","dark");
         for(int i=0;i<THEME_KEYS.length;i++)if(THEME_KEYS[i].equals(selected))return i;
         return 0;
+    }
+    static int resolvedTheme(SharedPreferences prefs,android.content.res.Resources resources){
+        int index=themeIndex(prefs);
+        return index==6?((resources.getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?0:2):index;
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     static Intent assistantIntent(){return new Intent(Intent.ACTION_VIEW,Uri.parse(URL));}
@@ -1828,6 +1959,12 @@ public final class MainActivity extends Activity {
         snap.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("snap_edge",checked).apply());stack.addView(snap);
         Switch badge=new Switch(this);badge.setText("Show new response dot on the bubble");badge.setTextColor(0xffe8e9e7);badge.setChecked(prefs.getBoolean("unread_indicator",true));
         badge.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("unread_indicator",checked).apply();refreshBubble();});stack.addView(badge);
+        Switch pulse=new Switch(this);pulse.setText("Soft thinking animation");pulse.setTextColor(0xffe8e9e7);pulse.setChecked(prefs.getBoolean("pulse_enabled",true));
+        pulse.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("pulse_enabled",checked).apply();refreshBubble();});stack.addView(pulse);
+        Switch buzz=new Switch(this);buzz.setText("Vibrate when a response is ready");buzz.setTextColor(0xffe8e9e7);buzz.setChecked(prefs.getBoolean("response_vibration",false));
+        buzz.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("response_vibration",checked).apply());stack.addView(buzz);
+        Switch reduced=new Switch(this);reduced.setText("Reduce motion");reduced.setTextColor(0xffe8e9e7);reduced.setChecked(prefs.getBoolean("reduce_motion",false));
+        reduced.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("reduce_motion",checked).apply();refreshBubble();});stack.addView(reduced);
         stack.addView(text("Floating bubble design",16,0xffd6dad7));
         stack.addView(text("Choose a design. Changes apply immediately.",14,0xffbfc5c3));
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.VERTICAL);
@@ -2230,6 +2367,93 @@ cat > app/src/main/res/drawable/orb_abstract.xml <<'MYAI_SOURCE_EOF'
         android:fillColor="#00000000" android:strokeColor="#849B93" android:strokeAlpha="0.64" android:strokeWidth="0.8"/>
 </vector>
 MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/res/drawable/orb_amethyst.xml)"
+cat > app/src/main/res/drawable/orb_amethyst.xml <<'MYAI_SOURCE_EOF'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <!-- Graphite ceramic medallion with a restrained metallic edge. -->
+    <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="6" android:endX="79" android:endY="95"
+                android:startColor="#9788B0" android:centerColor="#4A405F" android:endColor="#211D31" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48,3.8 A44.2,44.2 0,1 1,48 92.2 A44.2,44.2 0,1 1,48 3.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="10" android:endX="84" android:endY="88"
+                android:startColor="#48405A" android:centerColor="#342B49" android:endColor="#211D30" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M19,28 A35,35 0,0 1,75 24" android:fillColor="#00000000"
+        android:strokeColor="#A18BBF" android:strokeAlpha="0.38" android:strokeWidth="1.4" android:strokeLineCap="round"/>
+    <!-- Original MyAI monogram: open geometric M, rounded terminals. -->
+    <path android:pathData="M27,62 L27,34 Q27,31 30,34 L48,54 L65,34 Q68,31 68,35 L68,62"
+        android:fillColor="#00000000" android:strokeColor="#F3EBFF" android:strokeWidth="6.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M48,69 A3.6,3.6 0,1 1,48 76.2 A3.6,3.6 0,1 1,48 69 Z"
+        android:fillColor="#C7B0EC"/>
+</vector>
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/res/drawable/orb_emerald.xml)"
+cat > app/src/main/res/drawable/orb_emerald.xml <<'MYAI_SOURCE_EOF'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <!-- Graphite ceramic medallion with a restrained metallic edge. -->
+    <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="6" android:endX="79" android:endY="95"
+                android:startColor="#75A795" android:centerColor="#36554B" android:endColor="#172C26" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48,3.8 A44.2,44.2 0,1 1,48 92.2 A44.2,44.2 0,1 1,48 3.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="10" android:endX="84" android:endY="88"
+                android:startColor="#315048" android:centerColor="#263D35" android:endColor="#192B24" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M19,28 A35,35 0,0 1,75 24" android:fillColor="#00000000"
+        android:strokeColor="#8EBCAB" android:strokeAlpha="0.38" android:strokeWidth="1.4" android:strokeLineCap="round"/>
+    <!-- Original MyAI monogram: open geometric M, rounded terminals. -->
+    <path android:pathData="M27,62 L27,34 Q27,31 30,34 L48,54 L65,34 Q68,31 68,35 L68,62"
+        android:fillColor="#00000000" android:strokeColor="#ECFAF4" android:strokeWidth="6.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M48,69 A3.6,3.6 0,1 1,48 76.2 A3.6,3.6 0,1 1,48 69 Z"
+        android:fillColor="#A5D9B9"/>
+</vector>
+MYAI_SOURCE_EOF
+mkdir -p "$(dirname app/src/main/res/drawable/orb_midnight.xml)"
+cat > app/src/main/res/drawable/orb_midnight.xml <<'MYAI_SOURCE_EOF'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <!-- Graphite ceramic medallion with a restrained metallic edge. -->
+    <path android:pathData="M48,1 A47,47 0,1 1,48 95 A47,47 0,1 1,48 1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="6" android:endX="79" android:endY="95"
+                android:startColor="#829AC2" android:centerColor="#354761" android:endColor="#16243C" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48,3.8 A44.2,44.2 0,1 1,48 92.2 A44.2,44.2 0,1 1,48 3.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="15" android:startY="10" android:endX="84" android:endY="88"
+                android:startColor="#35465F" android:centerColor="#23334D" android:endColor="#141F33" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M19,28 A35,35 0,0 1,75 24" android:fillColor="#00000000"
+        android:strokeColor="#A3B9D9" android:strokeAlpha="0.38" android:strokeWidth="1.4" android:strokeLineCap="round"/>
+    <!-- Original MyAI monogram: open geometric M, rounded terminals. -->
+    <path android:pathData="M27,62 L27,34 Q27,31 30,34 L48,54 L65,34 Q68,31 68,35 L68,62"
+        android:fillColor="#00000000" android:strokeColor="#EAF2FF" android:strokeWidth="6.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M48,69 A3.6,3.6 0,1 1,48 76.2 A3.6,3.6 0,1 1,48 69 Z"
+        android:fillColor="#A9C6F2"/>
+</vector>
+MYAI_SOURCE_EOF
 mkdir -p "$(dirname app/src/main/res/drawable/orb_ring.xml)"
 cat > app/src/main/res/drawable/orb_ring.xml <<'MYAI_SOURCE_EOF'
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
@@ -2420,6 +2644,25 @@ const base=path.resolve(__dirname,'../app/src/main/assets');
  await page.getByRole('button',{name:'Original answer',exact:true}).click();
  assert.equal(await page.locator('#myai-reply-bar span').innerText(),'Original answer');
  assert.equal(await page.locator('#prompt').inputValue(),'Draft for original conversation');
+ await page.locator('summary[aria-label="More response actions"]').first().click();
+ await page.getByRole('button',{name:'Save response',exact:true}).first().click();
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('myai.v22.bookmarks'))[0].text),'Original answer');
+ await page.evaluate(()=>window.myaiPolishOpen('savedResponses'));
+ await page.getByRole('searchbox',{name:'Search saved responses'}).fill('Original');
+ assert.equal(await page.locator('.myai-archive-row summary').innerText(),'Original answer');
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button',{name:'Chats',exact:true}).click();
+ await page.getByRole('combobox',{name:'Move conversation to folder'}).first().selectOption('Work');
+ await page.getByRole('combobox',{name:'Filter by folder'}).selectOption('Work');
+ assert.equal(await page.locator('.myai-archive-row').count(),1);
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.evaluate(()=>window.myaiPolishOpen('experience'));
+ await page.getByRole('combobox',{name:'Conversation spacing'}).selectOption('spacious');
+ assert.equal(await page.evaluate(()=>document.documentElement.dataset.myaiSpacing),'spacious');
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.reload();await init();
+ assert.equal(await page.evaluate(()=>document.documentElement.dataset.myaiSpacing),'spacious');
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('myai.v22.bookmarks')).length),1);
  for(const theme of ['dark','black','light','ocean','violet','forest']){
   const palette=await page.evaluate(t=>{document.documentElement.dataset.theme=t;const s=getComputedStyle(document.documentElement);return [s.getPropertyValue('--myai-bg').trim(),s.getPropertyValue('--myai-fg').trim()]},theme);assert(palette.every(c=>c.startsWith('#')));
   const lum=h=>{const x=h.match(/\w\w/g).map(c=>parseInt(c,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return .2126*x[0]+.7152*x[1]+.0722*x[2]};const l=palette.map(lum).sort((a,b)=>b-a);assert((l[0]+.05)/(l[1]+.05)>=4.5,theme);
@@ -2435,15 +2678,17 @@ const {chromium}=require('playwright'),assert=require('assert/strict'),fs=requir
  const b=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
  try{
   const p=await b.newPage();
-  await p.setContent('<main id="chat"><article class="msg user">Old question</article><article class="msg assistant">Old reply</article></main>');
+  await p.setContent('<button id="send">Send</button><main id="chat"><article class="msg user">Old question</article><article class="msg assistant">Old reply</article></main>');
   await p.addScriptTag({content:fs.readFileSync(path.resolve(__dirname,'../app/src/main/assets/overlay-unread.js'),'utf8')});
-  await p.evaluate(()=>{window.count=0;window.render=(role,text)=>{let n=document.createElement('article');n.className='msg '+role;n.textContent=text;document.querySelector('#chat').append(n)};window.myaiNotifyResponseReady=async()=>{window.count++};window.myaiFlushResponseNotice()});
+  await p.evaluate(()=>{window.count=0;window.thinking=[];window.myaiNotifyThinking=async b=>window.thinking.push(b);window.render=(role,text)=>{let n=document.createElement('article');n.className='msg '+role;n.textContent=text;document.querySelector('#chat').append(n)};window.myaiNotifyResponseReady=async()=>{window.count++};window.myaiFlushResponseNotice()});
   assert.equal(await p.evaluate(()=>window.count),0,'restored history must not trigger a dot');
-  await p.evaluate(()=>window.render('user','New question'));
+  await p.evaluate(()=>{document.getElementById('send').disabled=true;window.render('user','New question')});
+  await p.waitForFunction(()=>window.thinking.at(-1)===true);
   await p.evaluate(()=>{let n=document.createElement('div');n.className='myai-live-response';n.textContent='Thinking';document.querySelector('#chat').append(n)});
   assert.equal(await p.evaluate(()=>window.count),0,'streaming placeholder is not complete');
   await p.evaluate(()=>window.render('assistant','New answer'));
   await p.waitForFunction(()=>window.count===1);
+  await p.evaluate(()=>document.getElementById('send').disabled=false);await p.waitForFunction(()=>window.thinking.at(-1)===false);
   await p.evaluate(()=>{const c=document.querySelector('#chat');c.replaceChildren(...[...c.children].map(x=>x.cloneNode(true)))});
   assert.equal(await p.evaluate(()=>window.count),1,'same rendered answer must not duplicate signal');
   await p.evaluate(()=>{delete window.myaiNotifyResponseReady;window.render('user','Next question')});
