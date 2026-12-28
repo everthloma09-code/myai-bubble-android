@@ -54,8 +54,8 @@ android {
         applicationId 'com.everth.myai'
         minSdk 26
         targetSdk 35
-        versionCode 23
-        versionName '0.23.0'
+        versionCode 24
+        versionName '0.24.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -546,7 +546,7 @@ const $=id=>document.getElementById(id),chat=$('chat'),form=$('form'),prompt=$('
 if(!chat||!form||!prompt||!send||!$('prefs'))return;
 const archiveKey='myai.v18.conversations', historyKey='everthChat', activeKey='myai.v18.active';
 const limit=25, maxChars=1400000;
-const bookmarkKey='myai.v22.bookmarks', spacingKey='myai.v22.spacing', folderKey='myai.v23.folders';
+const bookmarkKey='myai.v22.bookmarks', spacingKey='myai.v22.spacing', folderKey='myai.v23.folders', shortcutKey='myai.v24.shortcuts';
 const bookmarks=()=>get(bookmarkKey,[]);
 const spacing=()=>['compact','comfortable','spacious'].includes(localStorage.getItem(spacingKey))?localStorage.getItem(spacingKey):'comfortable';
 function applySpacing(){document.documentElement.dataset.myaiSpacing=spacing();window.dispatchEvent(new Event('resize'));}
@@ -585,7 +585,8 @@ function toExisting(which){dialog.close();if($('prefs').open)$('prefs').close();
 function menu(){show('MyAI');row('Conversations','Search, rename, pin and switch saved chats',conversations);
 row('Saved responses','Find bookmarked answers',savedResponses);
 row('New chat','Keep your current conversation and start fresh',()=>switchChat(null));
-row('AI Team','Personalization and specialist profiles',()=>toExisting('team'));
+row('Personalization','Set your personality, preferred team and shortcuts',personalization);
+row('Quick actions','Prepare an everyday task without sending anything',shortcuts);
 row('Skills & Tools','Guided workflows',()=>toExisting('skills'));
 row('Documents','Write, edit and import selected text',()=>toExisting('docTools'));
 row('Connectors','Google and Microsoft connection setup',()=>toExisting('workspace'));
@@ -688,6 +689,41 @@ function toggleBookmark(answer,control){
  localStorage.setItem(bookmarkKey,JSON.stringify([{id:id(),text:answer,updated:Date.now()},...list]));refreshBookmarkControls();
  }catch(e){alert(e.message||'Unable to save response.')}
 }
+const standardShortcuts=[
+ {id:'write',title:'Draft a professional email',text:'Draft a professional, concise email for the following situation. Ask for essential missing details first: ',folder:'Work'},
+ {id:'plan',title:'Plan my next steps',text:'Help me organize the following goal into practical priorities, next steps and a timeline: ',folder:'Personal'},
+ {id:'research',title:'Research with sources',text:'Research this topic, distinguish verified facts from assumptions, and include reliable sources when available: ',folder:'Research'},
+ {id:'code',title:'Review or debug code',text:'Review the following code for correctness, security and maintainability. Explain problems and propose a tested fix: ',folder:'Coding'},
+ {id:'edit',title:'Improve my writing',text:'Polish the text below while preserving the meaning and making the tone clear and professional: ',folder:'Work'},
+ {id:'meeting',title:'Meeting summary',text:'Summarize these meeting notes with decisions, action items, owners and unresolved questions: ',folder:'Work'}
+];
+function shortcutRecords(){return get(shortcutKey,[]).filter(x=>x&&typeof x.title==='string'&&typeof x.text==='string'&&typeof x.id==='string');}
+function fillShortcut(text){
+ if(isBusy()){notify('Wait for the current answer before preparing a new request.');return;}
+ if(prompt.value.trim()&&!confirm('Replace your current draft with this shortcut?'))return;
+ clearReply();prompt.value=text;dialog.close();prompt.dispatchEvent(new Event('input'));prompt.focus();prompt.setSelectionRange(prompt.value.length,prompt.value.length);
+}
+function personalization(){
+ show('Personalization');explain('Set your preferred name, communication style and specialist team. Profiles guide a single model; they do not run independent background agents.');
+ row('My personality and AI team','Existing profile editor',()=>toExisting('team'));
+ row('My quick actions','Create reusable task prompts',shortcuts);
+ row('Conversation preferences','Text spacing, streaming and drafts',experience);
+}
+function shortcuts(){
+ show('Quick actions');explain('Suggested actions use only your current local folder. Nothing is sent to Gemini until you tap Send.');
+ const currentFolder=collect().find(r=>r.id===active)?.folder||'Unfiled';
+ const ordered=[...standardShortcuts].sort((a,b)=>Number(b.folder===currentFolder)-Number(a.folder===currentFolder));
+ for(const action of ordered)row(action.title,action.folder,()=>fillShortcut(action.text));
+ const custom=node('h3','My shortcuts');content.append(custom);
+ for(const action of shortcutRecords()){
+  const item=node('div',undefined,'myai-archive-row');item.append(node('strong',action.title),node('small',action.text.slice(0,120),'myai-muted'));
+  const controls=node('div',undefined,'inline-buttons');
+  controls.append(button('Use',()=>fillShortcut(action.text)),button('Remove',()=>{if(confirm('Remove this saved shortcut?')){localStorage.setItem(shortcutKey,JSON.stringify(shortcutRecords().filter(x=>x.id!==action.id)));shortcuts();}}));item.append(controls);content.append(item);
+ }
+ const name=node('input');name.maxLength=60;name.placeholder='Shortcut name';name.setAttribute('aria-label','Shortcut name');
+ const text=node('textarea');text.rows=4;text.maxLength=2400;text.placeholder='Reusable instructions';text.setAttribute('aria-label','Shortcut prompt');
+ content.append(name,text,button('Save quick action',()=>{try{const records=shortcutRecords();if(!name.value.trim()||!text.value.trim())throw Error('Enter both a name and prompt.');if(records.length>=30)throw Error('You can save up to 30 custom shortcuts.');if(records.some(x=>normalize(x.title)===normalize(name.value)))throw Error('A shortcut already uses that name.');localStorage.setItem(shortcutKey,JSON.stringify([...records,{id:id(),title:name.value.trim(),text:text.value.trim()}]));shortcuts();notify('Quick action saved.')}catch(e){notify(e.message||'Unable to save shortcut.')}}));
+}
 function diagnostics(){
  show('Connection status');const pref=get('everthPrefs',{}),vault=$('myai-vault-status')?.textContent||'Secure storage is connecting.';
  explain('Internet: '+(navigator.onLine?'Device reports online':'Device reports offline')+'. This does not verify Gemini service access.');
@@ -745,11 +781,12 @@ function attach(){
  show('Add to message');explain('Documents are inserted into the draft for review. Nothing is sent until you tap Send.');
  row('Choose text document','TXT, Markdown, CSV or JSON up to 6,000 characters',()=>{dialog.close();native('attach').catch(()=>alert('Document picker unavailable. Open Documents or paste text.'))});
  row('Photo studio','Open the existing free photo editing tools',()=>{dialog.close();native('photos').catch(()=>alert('Open Photo studio from the MyAI app.'))});
+ row('Quick actions','Insert a saved prompt without sending',shortcuts);
  row('Paste text','Add content from your clipboard manually',()=>{dialog.close();prompt.focus()});
 }
 function native(action,value){return window.myaiNativeAction?window.myaiNativeAction(action,value):Promise.reject(Error('Native tools are not ready.'))}
 window.myaiAttachText=(name,text)=>{if(typeof text!=='string'||text.length>6000)return;prompt.value+=(prompt.value?'\n\n':'')+'Selected document: '+name+'\n'+text;prompt.dispatchEvent(new Event('input'));prompt.focus()};
-window.myaiPolishOpen=(screen)=>{if($('prefs').open)$('prefs').close();({menu,diagnostics,privacy,conversations,experience,savedResponses}[screen]||menu)()};
+window.myaiPolishOpen=(screen)=>{if($('prefs').open)$('prefs').close();({menu,diagnostics,privacy,conversations,experience,savedResponses,personalization,shortcuts}[screen]||menu)()};
 const toolbar=node('div');toolbar.id='myai-toolbar';
 const status=node('span','Personal assistant');status.setAttribute('role','status');
 toolbar.append(button('Chats',conversations),status,button('New chat',()=>{conversations();switchChat(null)}));chat.before(toolbar);
@@ -1533,7 +1570,7 @@ public final class BubbleService extends Service {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.23");
+        settings.setUserAgentString(settings.getUserAgentString()+" MyAIOverlay/0.24");
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chat,false);
         chat.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
@@ -2709,6 +2746,26 @@ const base=path.resolve(__dirname,'../app/src/main/assets');
  await page.getByRole('button',{name:'Chats',exact:true}).click();
  await page.getByRole('combobox',{name:'Filter by folder'}).selectOption('Client projects');
  assert.equal(await page.locator('.myai-archive-row').count(),1);
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.locator('#prompt').fill('');
+ const historyBefore=await page.evaluate(()=>localStorage.getItem('everthChat'));
+ await page.evaluate(()=>window.myaiPolishOpen('shortcuts'));
+ await page.getByRole('button',{name:'Draft a professional email Work'}).click();
+ assert.match(await page.locator('#prompt').inputValue(),/Draft a professional, concise email/);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('everthChat')),historyBefore);
+ await page.locator('#prompt').fill('');
+ await page.evaluate(()=>window.myaiPolishOpen('shortcuts'));
+ await page.getByRole('textbox',{name:'Shortcut name'}).fill('Client report');
+ await page.getByRole('textbox',{name:'Shortcut prompt'}).fill('Prepare a client report with key milestones.');
+ await page.getByRole('button',{name:'Save quick action'}).click();
+ await page.getByRole('button',{name:'Use',exact:true}).click();
+ assert.equal(await page.locator('#prompt').inputValue(),'Prepare a client report with key milestones.');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('everthChat')),historyBefore);
+ await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('myai.v20.draft.')&&localStorage.getItem(k).includes('Prepare a client report')));
+ await page.reload();await init();
+ assert.equal(await page.locator('#prompt').inputValue(),'Prepare a client report with key milestones.');
+ await page.evaluate(()=>window.myaiPolishOpen('personalization'));
+ assert.equal(await page.getByRole('button',{name:'My personality and AI team Existing profile editor'}).count(),1);
  await page.getByRole('button',{name:'Close',exact:true}).click();
  for(const theme of ['dark','black','light','ocean','violet','forest']){
   const palette=await page.evaluate(t=>{document.documentElement.dataset.theme=t;const s=getComputedStyle(document.documentElement);return [s.getPropertyValue('--myai-bg').trim(),s.getPropertyValue('--myai-fg').trim()]},theme);assert(palette.every(c=>c.startsWith('#')));
