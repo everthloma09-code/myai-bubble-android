@@ -1,0 +1,57 @@
+name: Prepare MyAI v1.0 physical acceptance test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/publish-v100-physical-test.yml
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prerelease:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require exact candidate and both Android 15 acceptance jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=everthloma09-code/myai-bubble-android
+          gh api "repos/$repo/actions/runs/52253016791" > /tmp/candidate.json
+          gh api "repos/$repo/actions/runs/52330566220/jobs" > /tmp/background.json
+          gh api "repos/$repo/actions/runs/52355661829" > /tmp/vault.json
+          python3 - <<'PY'
+          import json
+          build=json.load(open('/tmp/candidate.json'))
+          bg=json.load(open('/tmp/background.json'))
+          key=json.load(open('/tmp/vault.json'))
+          assert build['status']=='completed' and build['conclusion']=='success'
+          assert build['head_sha']=='152253b80f3a33cc390e4976774c9a6a8cddd9cd'
+          assert any(j['name']=='Android API 35 / basic' and j['conclusion']=='success' and j['status']=='completed' for j in bg['jobs'])
+          assert key['head_sha']=='e1f72bc750e4621ed1c50ac2be9134f64ca6f158'
+          assert key['status']=='completed' and key['conclusion']=='success'
+          PY
+          mkdir deliverables
+          gh run download 52253016791 --repo "$repo" --name MyAI-v100-r2-candidate --dir deliverables
+          (cd deliverables && sha256sum -c SHA256SUMS.txt)
+          echo 'f9e02bb08f97dfc8b8d9a9fc4bee7bcbb9fc5814b2cbc459f134569edb5c6256  deliverables/MyAI_Bubble_v1.0_candidate.apk' | sha256sum -c -
+          grep -F "package: name='com.everth.myai' versionCode='100' versionName='1.0.0'" deliverables/APKINFO.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          mv deliverables/MyAI_Bubble_v1.0_candidate.apk deliverables/MyAI_Bubble_v1.0_TEST.apk
+          (cd deliverables && sha256sum MyAI_Bubble_v1.0_TEST.apk > SHA256SUMS.txt)
+      - name: Create physical testing only prerelease without changing the stable channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=everthloma09-code/myai-bubble-android
+          cat > /tmp/notes.md <<'EOF'
+          # MyAI v1.0 physical acceptance candidate
+          This is a test APK, NOT the final stable release. It will not be selected by the stable update channel.
+          Use only after creating your own encrypted chat backup and separately ensuring access to your Gemini API key. Do not uninstall or clear app storage. Install over v0.25.0 only if Android presents an Update prompt, and cancel if an incompatible signature or uninstall prompt appears.
+          The original permanent signature and application ID are unchanged. Signed upgrade, appearance, overlay permissions, synthetic history and draft, Android 15 Clear all, and direct encrypted synthetic credential migration have emulator evidence. Real phone data, battery restrictions, and live OAuth remain unverified. The native vault test does not prove the complete real credential entry UI workflow. Test on a secondary device first.
+          Report pass/fail only for each phone: existing chats, theme, key saved status, safe AI prompt, bubble over another application, Clear all, deliberate bubble dismissal, and restart. Do not share your key, private conversation text or passphrase.
+          The normal stable release remains v0.25.0 until physical acceptance is confirmed. No user secrets or histories are included.
+          EOF
+          gh release create v1.0.0-rc.2 deliverables/MyAI_Bubble_v1.0_TEST.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt --repo "$repo" --target 152253b80f3a33cc390e4976774c9a6a8cddd9cd --title "MyAI v1.0 physical acceptance TEST" --prerelease --latest=false --notes-file /tmp/notes.md
