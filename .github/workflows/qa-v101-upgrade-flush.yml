@@ -1,0 +1,268 @@
+name: MyAI v1.0.1 storage flush retest
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/qa-v101-upgrade-flush.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    name: Android API ${{ matrix.api }} / ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 30
+            mode: vault
+          - api: 33
+            mode: vault
+          - api: 35
+            mode: vault
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Download immutable signed candidate and previous stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/myai-stable deliverables
+          repo=everthloma09-code/myai-bubble-android
+          gh api "repos/$repo/actions/runs/52454545909" > /tmp/myai-build.json
+          python3 - <<'PYRUN'
+          import json
+          r=json.load(open('/tmp/myai-build.json'))
+          assert r['head_sha']=='f4969213c862d6c34536c585001eb1b14f6c923a'
+          assert r['conclusion']=='success' and r['status']=='completed'
+          PYRUN
+          gh run download 52454545909 --repo "$repo" --name MyAI-v101-r1-candidate --dir deliverables
+          (cd deliverables && sha256sum -c SHA256SUMS.txt)
+          grep -F "package: name='com.everth.myai' versionCode='101' versionName='1.0.1'" deliverables/APKINFO.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          gh release download v1.0.0-rc.2 --repo "$repo" --pattern MyAI_Bubble_v1.0_TEST.apk --pattern SHA256SUMS.txt --dir /tmp/myai-stable
+          (cd /tmp/myai-stable && sha256sum -c SHA256SUMS.txt)
+          echo 'f9e02bb08f97dfc8b8d9a9fc4bee7bcbb9fc5814b2cbc459f134569edb5c6256  /tmp/myai-stable/MyAI_Bubble_v1.0_TEST.apk' | sha256sum -c -
+      - name: Install official Android emulator
+        shell: bash
+        run: |
+          export ANDROID_HOME="$RUNNER_TEMP/myai-emulator-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl --fail --location --retry 3 --proto '=https' https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          TOOL="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$TOOL" --sdk_root="$ANDROID_HOME" --licenses
+          set -o pipefail
+          "$TOOL" --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-${{ matrix.api }};google_apis;x86_64" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Prepare isolated UI tests
+        shell: bash
+        run: |
+          cat > /tmp/myai-vault.sh <<'MYAI_SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # ONLY disposable AVDs. Never install the private test runner on a real device.
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          PKG=com.everth.myai
+          "$ADB" wait-for-device
+          for n in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+          test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$ADB" install --no-incremental "$1"
+          "$ADB" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+          before=$("$ADB" shell dumpsys package "$PKG" | grep -m1 firstInstallTime= | tr -d "\r")
+          test -n "$before"
+          trap '"$ADB" uninstall com.everth.myai.qa >/dev/null || true; rm -f "$RUNNER_TEMP/myai-vault-test.apk" "$RUNNER_TEMP/myai-vault-test.apk.idsig"' EXIT
+          "$ADB" install --no-incremental "$RUNNER_TEMP/myai-vault-test.apk"
+          run_phase(){
+            local phase="$1"
+            timeout 100 "$ADB" shell am instrument -w -r -e phase "$phase" com.everth.myai.qa/.VaultMigrationInstrumentation | tee "qa-evidence/vault-$phase.txt"
+            grep -F "INSTRUMENTATION_RESULT: stream=PASS: $phase" "qa-evidence/vault-$phase.txt"
+            grep -F 'INSTRUMENTATION_CODE: -1' "qa-evidence/vault-$phase.txt"
+          }
+          run_phase seed
+          sleep 4
+          "$ADB" shell am force-stop "$PKG"
+          run_phase restart
+          "$ADB" shell am force-stop "$PKG"
+          "$ADB" install --no-incremental -r "$2"
+          "$ADB" shell dumpsys package "$PKG" | grep 'versionCode=101'
+          after=$("$ADB" shell dumpsys package "$PKG" | grep -m1 firstInstallTime= | tr -d "\r")
+          test "$before" = "$after"
+          "$ADB" shell appops get "$PKG" SYSTEM_ALERT_WINDOW | grep -i allow
+          echo 'PASS: same install identity and overlay permission retained.'
+          "$ADB" reboot
+          "$ADB" wait-for-device
+          for n in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+          test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          sleep 10
+          run_phase upgrade
+          "$ADB" shell am force-stop "$PKG"
+          run_phase upgraded_restart
+          echo 'PASS: the exact same synthetic credential decrypts after restarting and updating both signed APKs; stored preference remains ciphertext.'
+          MYAI_SCRIPT
+      - name: Build private disposable credential instrumentation
+        if: matrix.mode == 'vault'
+        env:
+          MYAI_SIGNING_BUNDLE: ${{ secrets.MYAI_SIGNING_BUNDLE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          PRIVATE=$(mktemp -d)
+          export PRIVATE
+          trap 'rm -rf "$PRIVATE"' EXIT
+          mkdir -p "$PRIVATE/classes" "$PRIVATE/dex"
+          cat > "$PRIVATE/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.everth.myai.qa">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+            <application android:label="MyAI disposable QA" android:allowBackup="false"/>
+            <instrumentation android:name=".VaultMigrationInstrumentation" android:targetPackage="com.everth.myai"/>
+          </manifest>
+          XML
+          cat > "$PRIVATE/VaultMigrationInstrumentation.java" <<'JAVA'
+          package com.everth.myai.qa;
+          import android.app.Activity;
+          import android.app.Instrumentation;
+          import android.content.Context;
+          import android.os.Bundle;
+          import java.lang.reflect.Constructor;
+          import java.lang.reflect.Method;
+          public final class VaultMigrationInstrumentation extends Instrumentation {
+            private Bundle args;
+            @Override public void onCreate(Bundle b) { super.onCreate(b); args=b; start(); }
+            private static void require(boolean pass, String reason) throws Exception {
+              if(!pass) throw new Exception(reason);
+            }
+            private void checkWebStorage(Context target, boolean seed) throws Exception {
+              // Same WebView data directory and HTTPS origin as MyAI. All content is
+              // synthetic local HTML; network loads and provider calls are disabled.
+              java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+              java.util.concurrent.atomic.AtomicReference<String> output=new java.util.concurrent.atomic.AtomicReference<>();
+              java.util.concurrent.atomic.AtomicReference<android.webkit.WebView> webRef=new java.util.concurrent.atomic.AtomicReference<>();
+              final String check="localStorage.getItem('everthChat')===JSON.stringify([{role:'user',text:'QA synthetic chat'}]) && localStorage.getItem('myai.v20.draft.qa')===JSON.stringify({text:'QA synthetic draft',quote:''}) && localStorage.getItem('everthPrefs')===JSON.stringify({theme:'dark',model:'gemini-2.5-flash-lite',ground:false})";
+              final String script="(function(){try{"+(seed?"localStorage.setItem('everthChat',JSON.stringify([{role:'user',text:'QA synthetic chat'}]));localStorage.setItem('myai.v20.draft.qa',JSON.stringify({text:'QA synthetic draft',quote:''}));localStorage.setItem('everthPrefs',JSON.stringify({theme:'dark',model:'gemini-2.5-flash-lite',ground:false}));":"")+"return "+check+";}catch(e){return false;}})()";
+              runOnMainSync(()->{
+                android.webkit.WebView web=new android.webkit.WebView(target); webRef.set(web);
+                web.getSettings().setJavaScriptEnabled(true);
+                web.getSettings().setDomStorageEnabled(true);
+                web.getSettings().setBlockNetworkLoads(true);
+                web.setWebViewClient(new android.webkit.WebViewClient(){
+                  boolean evaluated;
+                  @Override public void onPageFinished(android.webkit.WebView view,String url){
+                    if(evaluated)return;evaluated=true;
+                    view.evaluateJavascript(script,value->{output.set(value);done.countDown();});
+                  }
+                });
+                web.loadDataWithBaseURL("https://everth-ai-bubble.pages.dev/","<!doctype html><html><body>Local test fixture</body></html>","text/html","UTF-8",null);
+              });
+              require(done.await(25,java.util.concurrent.TimeUnit.SECONDS),"WebView persistence test timed out");
+              require("true".equals(output.get()),"synthetic browser conversation, draft or settings changed");
+              // Chromium localStorage uses asynchronous disk commits. Let the renderer
+              // and browser process complete the commit before instrumentation exits.
+              if(seed) Thread.sleep(12000);
+              runOnMainSync(()->{android.webkit.WebView web=webRef.get();if(web!=null){web.onPause();web.destroy();}});
+              if(seed) Thread.sleep(3000);
+            }
+            @Override public void onStart() {
+              Bundle result=new Bundle();
+              try {
+                Context target=getTargetContext();
+                require("com.everth.myai".equals(target.getPackageName()),"wrong test target");
+                String phase=args.getString("phase","");
+                boolean seed=phase.equals("seed");
+                boolean old=seed||phase.equals("restart");
+                require(old||phase.equals("upgrade")||phase.equals("upgraded_restart"),"unknown phase");
+                long version=target.getPackageManager().getPackageInfo(target.getPackageName(),0).getLongVersionCode();
+                require(version==(old?100:101),"wrong APK version");
+                Class<?> type=Class.forName("com.everth.aibubble.CredentialVault",true,target.getClassLoader());
+                Constructor<?> ctor=type.getDeclaredConstructor(Context.class); ctor.setAccessible(true);
+                Object vault=ctor.newInstance(target);
+                Method read=type.getDeclaredMethod("read"); read.setAccessible(true);
+                Method has=type.getDeclaredMethod("hasKey"); has.setAccessible(true);
+                Method save=type.getDeclaredMethod("save",String.class); save.setAccessible(true);
+                // Fixed dummy string; no user data and no online API call.
+                final String synthetic="MYAIQAONLYNOTREALKEY";
+                android.content.SharedPreferences preferences=target.getSharedPreferences("bubble",Context.MODE_PRIVATE);
+                if(seed) {
+                  require(!((Boolean)has.invoke(vault)),"test emulator was not empty");
+                  save.invoke(vault,synthetic);
+                  require(preferences.edit().putString("chat_theme","ocean").putString("bubble_design","ring").commit(),"settings commit failed");
+                }
+                require("ocean".equals(preferences.getString("chat_theme","")),"theme not retained");
+                require("ring".equals(preferences.getString("bubble_design","")),"bubble design not retained");
+                if(!old) {
+                  android.content.pm.ActivityInfo media=target.getPackageManager().getActivityInfo(new android.content.ComponentName(target,"com.everth.aibubble.MediaInputActivity"),0);
+                  require(!media.exported,"media input must not be exported");
+                }
+                require((Boolean)has.invoke(vault),"encrypted credential absent");
+                require(synthetic.equals(read.invoke(vault)),"credential did not decrypt to expected synthetic value");
+                String stored=target.getSharedPreferences("myai_secure_credentials",Context.MODE_PRIVATE).getString("gemini_ciphertext","");
+                require(!stored.isEmpty()&&!stored.contains(synthetic),"ciphertext not stored");
+                checkWebStorage(target,seed);
+                result.putString("stream","PASS: "+phase+"\n");
+                finish(Activity.RESULT_OK,result);
+              } catch(Throwable e) {
+                // Never report the stored value or credentials.
+                result.putString("stream","FAIL: "+e.getClass().getSimpleName()+ (e.getClass()==Exception.class?": "+e.getMessage():"")+"\n");
+                finish(Activity.RESULT_CANCELED,result);
+              }
+            }
+          }
+          JAVA
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac -source 8 -target 8 -classpath "$JAR" -d "$PRIVATE/classes" "$PRIVATE/VaultMigrationInstrumentation.java"
+          "$TOOLS/d8" --lib "$JAR" --min-api 26 --output "$PRIVATE/dex" "$PRIVATE/classes/com/everth/myai/qa/"*.class
+          "$TOOLS/aapt2" link --manifest "$PRIVATE/AndroidManifest.xml" -I "$JAR" -o "$PRIVATE/unsigned.apk"
+          zip -q -j "$PRIVATE/unsigned.apk" "$PRIVATE/dex/classes.dex"
+          python3 - <<'PYTEST'
+          import os,json,base64
+          from pathlib import Path
+          data=json.loads(os.environ["MYAI_SIGNING_BUNDLE"])
+          d=Path(os.environ["PRIVATE"])
+          (d/"key.p12").write_bytes(base64.b64decode(data["keystore_b64"],validate=True))
+          (d/"password").write_text(data["password"]+"\n")
+          (d/"key-password").write_text(data["password"]+"\n")
+          PYTEST
+          unset MYAI_SIGNING_BUNDLE
+          "$TOOLS/zipalign" -f 4 "$PRIVATE/unsigned.apk" "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out "$RUNNER_TEMP/myai-vault-test.apk" "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --print-certs "$RUNNER_TEMP/myai-vault-test.apk" | grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e'
+          # Do not upload the test runner, its signing materials, or emulator data.
+      - name: Run isolated emulator and capture evidence
+        shell: bash
+        env:
+          API: ${{ matrix.api }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MyAIQA -k "system-images;android-$API;google_apis;x86_64" -d pixel_2 --force
+          "$ANDROID_HOME/emulator/emulator" -avd MyAIQA -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 3072 > /tmp/myai-emulator.log 2>&1 &
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          for f in /tmp/myai-stable/MyAI_Bubble_v1.0_TEST.apk deliverables/MyAI_Bubble_v1.0.1_candidate.apk; do
+            "$TOOLS/apksigner" verify --print-certs "$f" | grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e'
+          done
+          mkdir -p qa-evidence
+          trap 'cp /tmp/myai-emulator.log qa-evidence/; "$ADB" shell dumpsys window windows > qa-evidence/windows.txt || true; "$ADB" logcat -d -t 400 > qa-evidence/logcat.txt || true; cp /tmp/myai*test.xml /tmp/myai-recents-*.txt qa-evidence/ 2>/dev/null || true; "$ADB" exec-out screencap -p > qa-evidence/screen.png || true; "$ADB" emu kill || true' EXIT
+          timeout 900 bash "/tmp/myai-$MODE.sh" /tmp/myai-stable/MyAI_Bubble_v1.0_TEST.apk deliverables/MyAI_Bubble_v1.0.1_candidate.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QA-API${{ matrix.api }}-${{ matrix.mode }}
+          path: qa-evidence/
+          retention-days: 5
+          if-no-files-found: ignore
