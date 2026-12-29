@@ -1,0 +1,59 @@
+name: Publish MyAI v1.0.1 physical test candidate
+on:
+  workflow_run:
+    workflows: ["MyAI v1.0.1 signed upgrade and storage QA"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prerelease:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Gate release on exact build and three successful upgrade jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=everthloma09-code/myai-bubble-android
+          gh api "repos/$repo/actions/runs/52454545909" > /tmp/build.json
+          gh api "repos/$repo/actions/runs/52458109783" > /tmp/qa.json
+          gh api "repos/$repo/actions/runs/52458109783/jobs" > /tmp/jobs.json
+          python3 - <<'PYGATE'
+          import json
+          b=json.load(open('/tmp/build.json'))
+          q=json.load(open('/tmp/qa.json'))
+          jobs=json.load(open('/tmp/jobs.json'))['jobs']
+          assert b['head_sha']=='f4969213c862d6c34536c585001eb1b14f6c923a' and b['conclusion']=='success'
+          assert q['conclusion']=='success' and q['status']=='completed'
+          assert all(any(j['name']==f'Android API {api} / vault' and j['conclusion']=='success' for j in jobs) for api in (30,33,35))
+          PYGATE
+          mkdir deliverables
+          gh run download 52454545909 --repo "$repo" --name MyAI-v101-r1-candidate --dir deliverables
+          (cd deliverables && sha256sum -c SHA256SUMS.txt)
+          echo '3840e6eb8cf8643503c52c05623b8147ceaf2c08cc39b19a1b89d443d970a53f  deliverables/MyAI_Bubble_v1.0.1_candidate.apk' | sha256sum -c -
+          grep -F "package: name='com.everth.myai' versionCode='101' versionName='1.0.1'" deliverables/APKINFO.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          mv deliverables/MyAI_Bubble_v1.0.1_candidate.apk deliverables/MyAI_Bubble_v1.0.1_TEST.apk
+          (cd deliverables && sha256sum MyAI_Bubble_v1.0.1_TEST.apk > SHA256SUMS.txt)
+      - name: Publish prerelease and source backup without changing stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=everthloma09-code/myai-bubble-android
+          cat > /tmp/notes.md <<'EOF'
+          # MyAI v1.0.1 physical testing candidate
+          This is a prerelease for physical testing, not the stable automatic update channel.
+          Android 11, 13 and 15 synthetic upgrade and storage tests must pass before publication. Automated media and speech UI tests use mocks, not live Gemini or real microphones.
+          Before updating, create an encrypted chat backup and make sure you have access to your Gemini API key separately. Do not uninstall MyAI or clear app data. Stop the floating bubble, open the APK from Files, and continue only if Android offers an Update prompt. Cancel if asked to uninstall.
+          New: Gallery/Files photo selection, explicit Gemini image submission, voice dictation, optional spoken replies, and full native expanded chat. Test on a secondary phone first. The phone's speech services and Gemini free quota apply. Test uploaded photo, input/output speech, theme, chats, API key saved status, bubble and restart; never send private chat text or keys as evidence.
+          Recovery assets include exact source archives, certificate information and APK checksum. They contain no user keys, chats or private signing materials. Keep your prior recovery guide and personal backup separately. The private signing key stays in its existing approved secret storage.
+          EOF
+          if gh release view v1.0.1-rc.1 --repo "$repo" >/dev/null 2>&1; then
+            echo 'Release already exists; no replacement.'; exit 0
+          fi
+          gh release create v1.0.1-rc.1 deliverables/MyAI_Bubble_v1.0.1_TEST.apk deliverables/SHA256SUMS.txt deliverables/APKINFO.txt deliverables/SIGNATURE.txt deliverables/MyAI_Android_Source_v1.0.1_candidate.zip deliverables/MyAI_Web_v1.0.1_candidate.zip --repo "$repo" --target f4969213c862d6c34536c585001eb1b14f6c923a --title "MyAI v1.0.1 physical testing candidate" --prerelease --latest=false --notes-file /tmp/notes.md
