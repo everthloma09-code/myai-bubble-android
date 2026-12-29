@@ -1,0 +1,97 @@
+name: Verify MyAI v1.0.1 photo and voice candidate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/candidate-v101-r1.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Materialize reviewed Android source
+        run: bash bootstrap-v101-r1.sh
+      - name: Verify JavaScript and conversation UI
+        run: |
+          for f in app/src/main/assets/*.js; do node --check "$f"; done
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          node tests/secure-backup-test.cjs
+          node tests/drive-sync-test.cjs
+          node tests/ui-test.cjs
+          node tests/web-companion-test.cjs
+          node tests/stream-test.cjs
+          node tests/unread-test.cjs
+          node tests/media-test.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Verify bubble behavior
+        run: |
+          javac -d /tmp/myai-behavior app/src/main/java/com/everth/aibubble/BubbleBehavior.java tests/BubbleBehaviorTest.java
+          java -cp /tmp/myai-behavior com.everth.aibubble.BubbleBehaviorTest
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install official Android SDK
+        shell: bash
+        run: |
+          export ANDROID_HOME="$RUNNER_TEMP/myai-android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl --fail --location --retry 3 --proto '=https' https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Build unsigned candidate APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Sign and verify with permanent MyAI certificate
+        env:
+          MYAI_SIGNING_BUNDLE: ${{ secrets.MYAI_SIGNING_BUNDLE }}
+        shell: bash
+        run: |
+          set +x
+          umask 077
+          mkdir -p deliverables
+          PRIVATE=$(mktemp -d)
+          export PRIVATE
+          trap 'rm -rf "$PRIVATE"' EXIT
+          python3 - <<'PY'
+          import os, json, base64
+          from pathlib import Path
+          data=json.loads(os.environ["MYAI_SIGNING_BUNDLE"])
+          d=Path(os.environ["PRIVATE"])
+          (d/"key.p12").write_bytes(base64.b64decode(data["keystore_b64"],validate=True))
+          (d/"password").write_text(data["password"] + "\n")
+          (d/"key-password").write_text(data["password"] + "\n")
+          PY
+          unset MYAI_SIGNING_BUNDLE
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$PRIVATE/key.p12" --ks-type PKCS12 --ks-key-alias myai --ks-pass "file:$PRIVATE/password" --key-pass "file:$PRIVATE/key-password" --out deliverables/MyAI_Bubble_v1.0.1_candidate.apk "$PRIVATE/aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v1.0.1_candidate.apk > deliverables/SIGNATURE.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
+          "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v1.0.1_candidate.apk > deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='101' versionName='1.0.1'" deliverables/APKINFO.txt
+          cd deliverables
+          sha256sum MyAI_Bubble_v1.0.1_candidate.apk > SHA256SUMS.txt
+      - name: Package source for offline backup
+        run: |
+          zip -q -r deliverables/MyAI_Android_Source_v1.0.1_candidate.zip app/src app/build.gradle settings.gradle build.gradle gradle.properties BUILD_ANDROID.ps1 tests README.md DEVICE_TEST_PLAN.md GOOGLE_DRIVE_SETUP.md SECURITY_REVIEW.md
+          zip -q -r deliverables/MyAI_Web_v1.0.1_candidate.zip web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyAI-v101-r1-candidate
+          path: deliverables/
+          retention-days: 5
+
