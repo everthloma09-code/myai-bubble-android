@@ -82,7 +82,7 @@ jobs:
           "$TOOLS/apksigner" verify --verbose --print-certs deliverables/MyAI_Bubble_v1.0.2_candidate.apk > deliverables/SIGNATURE.txt
           grep -F 'Signer #1 certificate SHA-256 digest: e08c3362320b329a4f2bc9322d8ac2e088916c762d346875f1eab17a7583875e' deliverables/SIGNATURE.txt
           "$TOOLS/aapt" dump badging deliverables/MyAI_Bubble_v1.0.2_candidate.apk > deliverables/APKINFO.txt
-          grep -F "package: name='com.everth.myai' versionCode='102' versionName='1.0.1'" deliverables/APKINFO.txt
+          grep -F "package: name='com.everth.myai' versionCode='102' versionName='1.0.2'" deliverables/APKINFO.txt
           cd deliverables
           sha256sum MyAI_Bubble_v1.0.2_candidate.apk > SHA256SUMS.txt
       - name: Package source for offline backup
